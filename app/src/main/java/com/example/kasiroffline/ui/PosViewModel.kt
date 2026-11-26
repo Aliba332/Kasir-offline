@@ -2,9 +2,11 @@ package com.example.kasiroffline.ui
 
 import android.app.Application
 import android.bluetooth.BluetoothDevice
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kasiroffline.data.*
+import com.example.kasiroffline.printer.StoreSettings
 import com.example.kasiroffline.printer.ThermalPaperSize
 import com.example.kasiroffline.printer.ThermalPrinterHelper
 import kotlinx.coroutines.flow.*
@@ -24,8 +26,10 @@ enum class PaymentMethod { TUNAI, BAYAR_NANTI }
 
 class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).appDao()
+    private val prefs = application.getSharedPreferences("kasir_store_settings", Context.MODE_PRIVATE)
 
-    val storeName = MutableStateFlow("TOKO MAJU JAYA")
+    private val _storeSettings = MutableStateFlow(loadSettings())
+    val storeSettings: StateFlow<StoreSettings> = _storeSettings.asStateFlow()
 
     val products: StateFlow<List<ProductEntity>> = dao.getAllProducts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -44,7 +48,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     // State Printer Thermal
-    private val _paperSize = MutableStateFlow(ThermalPaperSize.MM_50)
+    private val _paperSize = MutableStateFlow(loadPaperSize())
     val paperSize: StateFlow<ThermalPaperSize> = _paperSize.asStateFlow()
 
     private val _pairedPrinters = MutableStateFlow<List<BluetoothDevice>>(emptyList())
@@ -52,6 +56,39 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedPrinter = MutableStateFlow<BluetoothDevice?>(null)
     val selectedPrinter: StateFlow<BluetoothDevice?> = _selectedPrinter.asStateFlow()
+
+    // --- PENGATURAN TOKO & STRUK ---
+    private fun loadSettings(): StoreSettings {
+        return StoreSettings(
+            storeName = prefs.getString("store_name", "TOKO MAJU JAYA") ?: "TOKO MAJU JAYA",
+            ownerName = prefs.getString("owner_name", "") ?: "",
+            ownerPhone = prefs.getString("owner_phone", "") ?: "",
+            storeAddress = prefs.getString("store_address", "") ?: "",
+            receiptTitle = prefs.getString("receipt_title", "STRUK PENJUALAN") ?: "STRUK PENJUALAN",
+            showParaf = prefs.getBoolean("show_paraf", true),
+            parafLabel = prefs.getString("paraf_label", "Paraf:") ?: "Paraf:",
+            footerText = prefs.getString("footer_text", "Terima Kasih") ?: "Terima Kasih"
+        )
+    }
+
+    private fun loadPaperSize(): ThermalPaperSize {
+        val saved = prefs.getString("paper_size", ThermalPaperSize.MM_50.name)
+        return ThermalPaperSize.entries.find { it.name == saved } ?: ThermalPaperSize.MM_50
+    }
+
+    fun saveStoreSettings(settings: StoreSettings) {
+        _storeSettings.value = settings
+        prefs.edit()
+            .putString("store_name", settings.storeName.trim())
+            .putString("owner_name", settings.ownerName.trim())
+            .putString("owner_phone", settings.ownerPhone.trim())
+            .putString("store_address", settings.storeAddress.trim())
+            .putString("receipt_title", settings.receiptTitle.trim())
+            .putBoolean("show_paraf", settings.showParaf)
+            .putString("paraf_label", settings.parafLabel.trim())
+            .putString("footer_text", settings.footerText.trim())
+            .apply()
+    }
 
     // --- KERANJANG ---
     fun addToCart(product: ProductEntity): String? {
@@ -201,6 +238,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     // --- PRINTER ---
     fun setPaperSize(size: ThermalPaperSize) {
         _paperSize.value = size
+        prefs.edit().putString("paper_size", size.name).apply()
     }
 
     fun refreshPrinters() {
@@ -215,19 +253,17 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         _selectedPrinter.value = device
     }
 
-    fun printReceipt(tx: TransactionWithItems, onResult: (Boolean, String) -> Unit) {
+    fun printReceiptText(receiptText: String, onResult: (Boolean, String) -> Unit) {
         val printer = _selectedPrinter.value
         if (printer == null) {
             onResult(false, "Pilih printer Bluetooth terlebih dahulu")
             return
         }
         viewModelScope.launch {
-            val res = ThermalPrinterHelper.printReceipt(
+            val res = ThermalPrinterHelper.printReceiptText(
                 context = getApplication(),
                 device = printer,
-                txWithItems = tx,
-                storeName = storeName.value,
-                paperSize = _paperSize.value
+                receiptText = receiptText
             )
             res.onSuccess { msg -> onResult(true, msg) }
                 .onFailure { err -> onResult(false, "Gagal cetak: ${err.message}") }
