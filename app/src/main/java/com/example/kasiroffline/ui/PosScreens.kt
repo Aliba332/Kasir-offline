@@ -16,12 +16,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kasiroffline.data.*
+import com.example.kasiroffline.printer.StoreSettings
 import com.example.kasiroffline.printer.ThermalPaperSize
 import com.example.kasiroffline.printer.ThermalPrinterHelper
 import kotlinx.coroutines.launch
@@ -42,6 +44,7 @@ fun PosMainApp(
     val scope = rememberCoroutineScope()
 
     var receiptToPrint by remember { mutableStateOf<TransactionWithItems?>(null) }
+    var showStoreSettings by remember { mutableStateOf(false) }
 
     val showToast: (String) -> Unit = { msg ->
         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -61,6 +64,11 @@ fun PosMainApp(
                         },
                         fontWeight = FontWeight.Bold
                     )
+                },
+                actions = {
+                    IconButton(onClick = { showStoreSettings = true }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Pengaturan Toko & Struk")
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -117,7 +125,18 @@ fun PosMainApp(
         }
     }
 
-    // Dialog Preview & Cetak Thermal (50mm / 80mm)
+    if (showStoreSettings) {
+        StoreSettingsDialog(
+            viewModel = viewModel,
+            onDismiss = { showStoreSettings = false },
+            onSaved = {
+                showStoreSettings = false
+                showToast("Pengaturan toko & struk berhasil disimpan")
+            }
+        )
+    }
+
+    // Dialog Preview, Edit Struk & Cetak Thermal (50mm / 80mm)
     receiptToPrint?.let { tx ->
         PrintReceiptDialog(
             txWithItems = tx,
@@ -130,6 +149,123 @@ fun PosMainApp(
             onMessage = showToast
         )
     }
+}
+
+// ==========================================
+// DIALOG PENGATURAN TOKO, OWNER & STRUK
+// ==========================================
+@Composable
+fun StoreSettingsDialog(
+    viewModel: PosViewModel,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit
+) {
+    val current by viewModel.storeSettings.collectAsState()
+
+    var storeName by remember { mutableStateOf(current.storeName) }
+    var ownerName by remember { mutableStateOf(current.ownerName) }
+    var ownerPhone by remember { mutableStateOf(current.ownerPhone) }
+    var storeAddress by remember { mutableStateOf(current.storeAddress) }
+    var receiptTitle by remember { mutableStateOf(current.receiptTitle) }
+    var showParaf by remember { mutableStateOf(current.showParaf) }
+    var parafLabel by remember { mutableStateOf(current.parafLabel) }
+    var footerText by remember { mutableStateOf(current.footerText) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pengaturan Toko & Struk") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = storeName,
+                    onValueChange = { storeName = it },
+                    label = { Text("Nama Toko") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = ownerName,
+                    onValueChange = { ownerName = it },
+                    label = { Text("Nama Owner (Opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = ownerPhone,
+                    onValueChange = { ownerPhone = it },
+                    label = { Text("No. HP Owner / Toko") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = storeAddress,
+                    onValueChange = { storeAddress = it },
+                    label = { Text("Alamat Toko (Opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = receiptTitle,
+                    onValueChange = { receiptTitle = it },
+                    label = { Text("Judul Struk") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showParaf = !showParaf },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Tampilkan Paraf (kiri bawah)", fontSize = 14.sp)
+                    Switch(checked = showParaf, onCheckedChange = { showParaf = it })
+                }
+                if (showParaf) {
+                    OutlinedTextField(
+                        value = parafLabel,
+                        onValueChange = { parafLabel = it },
+                        label = { Text("Teks Paraf") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = footerText,
+                    onValueChange = { footerText = it },
+                    label = { Text("Teks Penutup Struk") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    viewModel.saveStoreSettings(
+                        StoreSettings(
+                            storeName = storeName.ifBlank { "TOKO" },
+                            ownerName = ownerName,
+                            ownerPhone = ownerPhone,
+                            storeAddress = storeAddress,
+                            receiptTitle = receiptTitle,
+                            showParaf = showParaf,
+                            parafLabel = parafLabel.ifBlank { "Paraf:" },
+                            footerText = footerText
+                        )
+                    )
+                    onSaved()
+                }
+            ) { Text("Simpan") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
 }
 
 // ==========================================
@@ -221,7 +357,6 @@ fun CashierTab(
             }
         }
 
-        // Bar Ringkasan Keranjang
         if (cart.isNotEmpty()) {
             Surface(
                 tonalElevation = 6.dp,
@@ -304,7 +439,6 @@ fun CheckoutDialog(
             ) {
                 Text("Total Belanja: ${rupiah(total)}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
 
-                // Pilih Metode Pembayaran
                 Text("Metode Pembayaran:", fontWeight = FontWeight.Medium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -319,7 +453,6 @@ fun CheckoutDialog(
                     )
                 }
 
-                // Pilih Pelanggan
                 OutlinedButton(
                     onClick = { showCustomerPicker = true },
                     modifier = Modifier.fillMaxWidth()
@@ -686,7 +819,7 @@ fun HistoryTab(
             ) {
                 items(displayed, key = { it.transaction.id }) { txWithItems ->
                     val tx = txWithItems.transaction
-                    val dateStr = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
+                    val dateStr = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
                         .format(Date(tx.createdAt))
                     val isUnpaid = tx.status == "BELUM_LUNAS"
 
@@ -736,7 +869,7 @@ fun HistoryTab(
 }
 
 // ==========================================
-// DIALOG PREVIEW & CETAK THERMAL 50mm / 80mm
+// DIALOG PREVIEW, EDIT STRUK & CETAK THERMAL 50mm / 80mm
 // ==========================================
 @SuppressLint("MissingPermission")
 @Composable
@@ -750,10 +883,13 @@ fun PrintReceiptDialog(
     val paperSize by viewModel.paperSize.collectAsState()
     val printers by viewModel.pairedPrinters.collectAsState()
     val selectedPrinter by viewModel.selectedPrinter.collectAsState()
-    val storeName by viewModel.storeName.collectAsState()
+    val storeSettings by viewModel.storeSettings.collectAsState()
 
-    val previewText = remember(txWithItems, paperSize, storeName) {
-        ThermalPrinterHelper.buildReceiptPreview(txWithItems, storeName, paperSize)
+    var isEditMode by remember { mutableStateOf(false) }
+    var editableReceipt by remember(txWithItems, paperSize, storeSettings) {
+        mutableStateOf(
+            ThermalPrinterHelper.buildReceiptPreview(txWithItems, storeSettings, paperSize)
+        )
     }
 
     AlertDialog(
@@ -764,7 +900,6 @@ fun PrintReceiptDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Pilih Ukuran Kertas
                 Text("Ukuran Kertas Printer:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ThermalPaperSize.entries.forEach { size ->
@@ -776,7 +911,6 @@ fun PrintReceiptDialog(
                     }
                 }
 
-                // Pilih Printer Bluetooth
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -809,28 +943,72 @@ fun PrintReceiptDialog(
                     }
                 }
 
-                // Preview Struk
-                Text("Preview Struk (${paperSize.label}):", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFF5F5F5))
-                        .padding(8.dp)
+                // Header Preview / Edit Hasil Cetakan
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = previewText,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = if (paperSize == ThermalPaperSize.MM_50) 11.sp else 9.sp,
-                        lineHeight = 14.sp,
-                        color = Color.Black
+                    Text("Hasil Cetakan:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Row {
+                        if (isEditMode) {
+                            TextButton(
+                                onClick = {
+                                    editableReceipt = ThermalPrinterHelper.buildReceiptPreview(
+                                        txWithItems,
+                                        storeSettings,
+                                        paperSize
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Reset", fontSize = 12.sp)
+                            }
+                        }
+                        TextButton(onClick = { isEditMode = !isEditMode }) {
+                            Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isEditMode) "Selesai Edit" else "Edit Teks", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                if (isEditMode) {
+                    OutlinedTextField(
+                        value = editableReceipt,
+                        onValueChange = { editableReceipt = it },
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = if (paperSize == ThermalPaperSize.MM_50) 11.sp else 9.sp,
+                            lineHeight = 14.sp
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp, max = 300.dp)
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFFF5F5F5))
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = editableReceipt,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = if (paperSize == ThermalPaperSize.MM_50) 11.sp else 9.sp,
+                            lineHeight = 14.sp,
+                            color = Color.Black
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    viewModel.printReceipt(txWithItems) { success, msg ->
+                    viewModel.printReceiptText(editableReceipt) { success, msg ->
                         onMessage(msg)
                         if (success) onDismiss()
                     }
