@@ -24,8 +24,18 @@ enum class ThermalPaperSize(val label: String, val charWidth: Int) {
     MM_80("80mm (48 kar)", 48)
 }
 
+data class StoreSettings(
+    val storeName: String = "TOKO MAJU JAYA",
+    val ownerName: String = "",
+    val ownerPhone: String = "",
+    val storeAddress: String = "",
+    val receiptTitle: String = "STRUK PENJUALAN",
+    val showParaf: Boolean = true,
+    val parafLabel: String = "Paraf:",
+    val footerText: String = "Terima Kasih"
+)
+
 object ThermalPrinterHelper {
-    // UUID standar Bluetooth Serial Port Profile (SPP) untuk printer thermal
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
     fun hasBluetoothPermission(context: Context): Boolean {
@@ -52,7 +62,7 @@ object ThermalPrinterHelper {
     }
 
     fun formatMoney(amount: Long): String {
-        val nf = NumberFormat.getNumberInstance(Locale("id", "ID"))
+        val nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID"))
         return nf.format(amount)
     }
 
@@ -67,29 +77,41 @@ object ThermalPrinterHelper {
     }
 
     private fun centerText(text: String, width: Int): String {
-        if (text.length >= width) return text.take(width)
-        val leftPad = (width - text.length) / 2
-        return " ".repeat(leftPad) + text
+        val clean = text.trim()
+        if (clean.length >= width) return clean.take(width)
+        val leftPad = (width - clean.length) / 2
+        return " ".repeat(leftPad) + clean
     }
 
     /**
-     * Menghasilkan teks struk siap tampil untuk Preview UI maupun dicetak.
+     * Menghasilkan teks struk siap tampil untuk Preview, Edit Manual, maupun Cetak.
      */
     fun buildReceiptPreview(
         txWithItems: TransactionWithItems,
-        storeName: String,
+        settings: StoreSettings,
         paperSize: ThermalPaperSize
     ): String {
         val w = paperSize.charWidth
         val tx = txWithItems.transaction
-        val dateStr = SimpleDateFormat("dd/MM/yy HH:mm", Locale("id", "ID"))
+        val dateStr = SimpleDateFormat("dd/MM/yy HH:mm", Locale.forLanguageTag("id-ID"))
             .format(Date(tx.createdAt))
         val line = "-".repeat(w)
         val doubleLine = "=".repeat(w)
 
         return buildString {
-            appendLine(centerText(storeName.uppercase(), w))
-            appendLine(centerText("STRUK PENJUALAN", w))
+            appendLine(centerText(settings.storeName.ifBlank { "TOKO" }.uppercase(), w))
+            if (settings.ownerName.isNotBlank()) {
+                appendLine(centerText("Owner: ${settings.ownerName}", w))
+            }
+            if (settings.ownerPhone.isNotBlank()) {
+                appendLine(centerText("HP: ${settings.ownerPhone}", w))
+            }
+            if (settings.storeAddress.isNotBlank()) {
+                appendLine(centerText(settings.storeAddress, w))
+            }
+            if (settings.receiptTitle.isNotBlank()) {
+                appendLine(centerText(settings.receiptTitle, w))
+            }
             appendLine(doubleLine)
             appendLine(formatRow("No:", tx.invoiceNumber, w))
             appendLine(formatRow("Tgl:", dateStr, w))
@@ -119,20 +141,28 @@ object ThermalPrinterHelper {
             val statusText = if (tx.status == "LUNAS") "LUNAS" else "BELUM LUNAS"
             appendLine(formatRow("STATUS", statusText, w))
             appendLine(doubleLine)
-            appendLine(centerText("Terima Kasih", w))
-        }
+
+            if (settings.showParaf) {
+                appendLine(settings.parafLabel.ifBlank { "Paraf:" })
+                appendLine("")
+                appendLine("")
+                appendLine("(____________)")
+            }
+
+            if (settings.footerText.isNotBlank()) {
+                appendLine(centerText(settings.footerText, w))
+            }
+        }.trimEnd()
     }
 
     /**
-     * Mengirim perintah ESC/POS langsung ke Printer Thermal Bluetooth.
+     * Mencetak teks struk (termasuk hasil edit manual) langsung ke Printer Thermal Bluetooth.
      */
     @SuppressLint("MissingPermission")
-    suspend fun printReceipt(
+    suspend fun printReceiptText(
         context: Context,
         device: BluetoothDevice,
-        txWithItems: TransactionWithItems,
-        storeName: String,
-        paperSize: ThermalPaperSize
+        receiptText: String
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!hasBluetoothPermission(context)) {
             return@withContext Result.failure(SecurityException("Izin Bluetooth belum diberikan."))
@@ -144,7 +174,7 @@ object ThermalPrinterHelper {
 
             socket.use { connectedSocket ->
                 val out = connectedSocket.outputStream
-                val bytes = buildEscPosBytes(txWithItems, storeName, paperSize)
+                val bytes = buildEscPosFromText(receiptText)
                 out.write(bytes)
                 out.flush()
             }
@@ -154,74 +184,31 @@ object ThermalPrinterHelper {
         }
     }
 
-    private fun buildEscPosBytes(
-        txWithItems: TransactionWithItems,
-        storeName: String,
-        paperSize: ThermalPaperSize
-    ): ByteArray {
-        val w = paperSize.charWidth
-        val tx = txWithItems.transaction
-        val dateStr = SimpleDateFormat("dd/MM/yy HH:mm", Locale("id", "ID"))
-            .format(Date(tx.createdAt))
-        val line = "-".repeat(w)
-        val doubleLine = "=".repeat(w)
-
+    private fun buildEscPosFromText(receiptText: String): ByteArray {
         val bos = ByteArrayOutputStream()
-
         fun writeCmd(vararg b: Int) = b.forEach { bos.write(it) }
-        fun writeText(text: String) = bos.write((text + "\n").toByteArray(Charsets.US_ASCII))
+        fun writeLine(text: String) = bos.write((text + "\n").toByteArray(Charsets.US_ASCII))
 
         // ESC @ : Reset & Inisialisasi printer
         writeCmd(0x1B, 0x40)
+        // Rata kiri (karena spasi rata tengah & kanan sudah dihitung di teks)
+        writeCmd(0x1B, 0x61, 0x00)
 
-        // Header (Center + Bold)
-        writeCmd(0x1B, 0x61, 0x01) // Align Center
-        writeCmd(0x1B, 0x45, 0x01) // Bold ON
-        writeText(storeName.uppercase().take(w))
-        writeCmd(0x1B, 0x45, 0x00) // Bold OFF
-        writeText("STRUK PENJUALAN")
-
-        // Body (Left Align)
-        writeCmd(0x1B, 0x61, 0x00) // Align Left
-        writeText(doubleLine)
-        writeText(formatRow("No:", tx.invoiceNumber, w))
-        writeText(formatRow("Tgl:", dateStr, w))
-        writeText(formatRow("Plg:", tx.customerName, w))
-        writeText(line)
-
-        txWithItems.items.forEach { item ->
-            writeText(item.productName.take(w))
-            val left = " ${item.qty} x ${formatMoney(item.priceAtSale)}"
-            val right = formatMoney(item.subtotal)
-            writeText(formatRow(left, right, w))
+        val lines = receiptText.lines()
+        lines.forEachIndexed { index, line ->
+            if (index == 0) {
+                writeCmd(0x1B, 0x45, 0x01) // Bold baris pertama (Nama Toko)
+                writeLine(line)
+                writeCmd(0x1B, 0x45, 0x00)
+            } else {
+                writeLine(line)
+            }
         }
 
-        writeText(line)
-        writeCmd(0x1B, 0x45, 0x01) // Bold ON
-        writeText(formatRow("TOTAL", "Rp ${formatMoney(tx.totalAmount)}", w))
-        writeCmd(0x1B, 0x45, 0x00) // Bold OFF
-
-        writeText(
-            formatRow(
-                "METODE",
-                if (tx.paymentMethod == "TUNAI") "TUNAI" else "BAYAR NANTI",
-                w
-            )
-        )
-        if (tx.paymentMethod == "TUNAI") {
-            writeText(formatRow("BAYAR", "Rp ${formatMoney(tx.paidAmount)}", w))
-            writeText(formatRow("KEMBALI", "Rp ${formatMoney(tx.changeAmount)}", w))
-        }
-        val statusText = if (tx.status == "LUNAS") "LUNAS" else "BELUM LUNAS"
-        writeText(formatRow("STATUS", statusText, w))
-        writeText(doubleLine)
-
-        // Footer
-        writeCmd(0x1B, 0x61, 0x01) // Align Center
-        writeText("Terima Kasih")
-        writeText("")
-        writeText("")
-        writeText("")
+        // Beri jarak kertas sebelum potong
+        writeLine("")
+        writeLine("")
+        writeLine("")
 
         // Partial Cut (jika printer mendukung auto-cutter)
         writeCmd(0x1D, 0x56, 0x42, 0x00)
