@@ -1,0 +1,70 @@
+package com.example.kasiroffline.data
+
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Relation
+
+@Entity(tableName = "products")
+data class ProductEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val price: Long,
+    val stock: Int,
+    val unit: String = "pcs"
+)
+
+@Entity(tableName = "customers")
+data class CustomerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String = "",
+    val notes: String = ""
+)
+
+@Entity(tableName = "transactions")
+data class TransactionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val invoiceNumber: String,
+    val customerId: Long?,
+    val customerName: String,
+    val totalAmount: Long,
+    val paidAmount: Long,
+    val changeAmount: Long,
+    val paymentMethod: String, // "TUNAI" atau "BAYAR_NANTI"
+    val status: String,        // "LUNAS" atau "BELUM_LUNAS"
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "transaction_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = TransactionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["transactionId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("transactionId")]
+)
+data class TransactionItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val transactionId: Long = 0,
+    val productId: Long,
+    val productName: String,
+    val qty: Int,
+    val priceAtSale: Long,
+    val subtotal: Long
+)
+
+data class TransactionWithItems(
+    @Embedded val transaction: TransactionEntity,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "transactionId"
+    )
+    val items: List<TransactionItemEntity>
+)
