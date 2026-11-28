@@ -1,4 +1,4 @@
-  package com.example.kasiroffline.ui
+package com.example.kasiroffline.ui
 
 import android.app.Application
 import android.bluetooth.BluetoothDevice
@@ -57,16 +57,16 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedPrinter = MutableStateFlow<BluetoothDevice?>(null)
     val selectedPrinter: StateFlow<BluetoothDevice?> = _selectedPrinter.asStateFlow()
 
-    // --- PENGATURAN TOKO & STRUK ---
+    // --- PENGATURAN TOKO & NOTA ---
     private fun loadSettings(): StoreSettings {
         return StoreSettings(
             storeName = prefs.getString("store_name", "TOKO MAJU JAYA") ?: "TOKO MAJU JAYA",
             ownerName = prefs.getString("owner_name", "") ?: "",
             ownerPhone = prefs.getString("owner_phone", "") ?: "",
             storeAddress = prefs.getString("store_address", "") ?: "",
-            receiptTitle = prefs.getString("receipt_title", "STRUK PENJUALAN") ?: "STRUK PENJUALAN",
+            receiptTitle = prefs.getString("receipt_title", "NOTA PENJUALAN") ?: "NOTA PENJUALAN",
             showParaf = prefs.getBoolean("show_paraf", true),
-            parafLabel = prefs.getString("paraf_label", "Paraf:") ?: "Paraf:",
+            parafLabel = prefs.getString("paraf_label", "Paraf Penerima:") ?: "Paraf Penerima:",
             footerText = prefs.getString("footer_text", "Terima Kasih") ?: "Terima Kasih"
         )
     }
@@ -126,7 +126,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         _cart.value = emptyList()
     }
 
-    // --- CHECKOUT ---
+    // --- CHECKOUT & RIWAYAT ---
     fun checkout(
         customer: CustomerEntity?,
         paymentMethod: PaymentMethod,
@@ -192,6 +192,12 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun markAsPaid(txId: Long) {
         viewModelScope.launch { dao.markTransactionAsPaid(txId) }
+    }
+
+    fun deleteTransaction(txWithItems: TransactionWithItems, restoreStock: Boolean) {
+        viewModelScope.launch {
+            dao.deleteTransactionWithOption(txWithItems, restoreStock)
+        }
     }
 
     // --- STOK BARANG ---
