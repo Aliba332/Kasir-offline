@@ -47,7 +47,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.sumOf { it.subtotal } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
-    // State Printer Thermal
     private val _paperSize = MutableStateFlow(loadPaperSize())
     val paperSize: StateFlow<ThermalPaperSize> = _paperSize.asStateFlow()
 
@@ -259,18 +258,31 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         _selectedPrinter.value = device
     }
 
-    fun printReceiptText(receiptText: String, onResult: (Boolean, String) -> Unit) {
+    fun printReceipt(
+        receiptText: String,
+        useSolidLineGraphic: Boolean,
+        onResult: (Boolean, String) -> Unit
+    ) {
         val printer = _selectedPrinter.value
         if (printer == null) {
             onResult(false, "Pilih printer Bluetooth terlebih dahulu")
             return
         }
         viewModelScope.launch {
-            val res = ThermalPrinterHelper.printReceiptText(
-                context = getApplication(),
-                device = printer,
-                receiptText = receiptText
-            )
+            val res = if (useSolidLineGraphic) {
+                ThermalPrinterHelper.printReceiptBitmap(
+                    context = getApplication(),
+                    device = printer,
+                    receiptText = receiptText,
+                    paperSize = _paperSize.value
+                )
+            } else {
+                ThermalPrinterHelper.printReceiptText(
+                    context = getApplication(),
+                    device = printer,
+                    receiptText = receiptText
+                )
+            }
             res.onSuccess { msg -> onResult(true, msg) }
                 .onFailure { err -> onResult(false, "Gagal cetak: ${err.message}") }
         }
