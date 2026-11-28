@@ -3,6 +3,7 @@ package com.example.kasiroffline.ui
 import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -67,7 +68,7 @@ fun PosMainApp(
                 },
                 actions = {
                     IconButton(onClick = { showStoreSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Pengaturan Toko & Struk")
+                        Icon(Icons.Default.Settings, contentDescription = "Pengaturan Toko & Nota")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -119,7 +120,8 @@ fun PosMainApp(
                         onRequestBluetoothPermission()
                         viewModel.refreshPrinters()
                         receiptToPrint = tx
-                    }
+                    },
+                    onMessage = showToast
                 )
             }
         }
@@ -131,12 +133,11 @@ fun PosMainApp(
             onDismiss = { showStoreSettings = false },
             onSaved = {
                 showStoreSettings = false
-                showToast("Pengaturan toko & struk berhasil disimpan")
+                showToast("Pengaturan toko & nota berhasil disimpan")
             }
         )
     }
 
-    // Dialog Preview, Edit Struk & Cetak Thermal (50mm / 80mm)
     receiptToPrint?.let { tx ->
         PrintReceiptDialog(
             txWithItems = tx,
@@ -152,7 +153,7 @@ fun PosMainApp(
 }
 
 // ==========================================
-// DIALOG PENGATURAN TOKO, OWNER & STRUK
+// DIALOG PENGATURAN TOKO, OWNER & NOTA
 // ==========================================
 @Composable
 fun StoreSettingsDialog(
@@ -173,7 +174,7 @@ fun StoreSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pengaturan Toko & Struk") },
+        title = { Text("Pengaturan Toko & Nota") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -211,7 +212,7 @@ fun StoreSettingsDialog(
                 OutlinedTextField(
                     value = receiptTitle,
                     onValueChange = { receiptTitle = it },
-                    label = { Text("Judul Struk") },
+                    label = { Text("Judul Nota") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -237,7 +238,7 @@ fun StoreSettingsDialog(
                 OutlinedTextField(
                     value = footerText,
                     onValueChange = { footerText = it },
-                    label = { Text("Teks Penutup Struk") },
+                    label = { Text("Teks Penutup Nota") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -254,7 +255,7 @@ fun StoreSettingsDialog(
                             storeAddress = storeAddress,
                             receiptTitle = receiptTitle,
                             showParaf = showParaf,
-                            parafLabel = parafLabel.ifBlank { "Paraf:" },
+                            parafLabel = parafLabel.ifBlank { "Paraf Penerima:" },
                             footerText = footerText
                         )
                     )
@@ -462,7 +463,7 @@ fun CheckoutDialog(
                     Text(
                         selectedCustomer?.name
                             ?: if (selectedMethod == PaymentMethod.BAYAR_NANTI)
-                                "Pilih Pelanggan (Wajib)"
+                                "Pilih Penerima / Pelanggan (Wajib)"
                             else
                                 "Pelanggan Umum (Opsional)"
                     )
@@ -480,7 +481,7 @@ fun CheckoutDialog(
                     Text("Kembalian: ${rupiah(change)}", fontWeight = FontWeight.SemiBold)
                 } else {
                     Text(
-                        "Transaksi ini akan dicatat sebagai Piutang (BELUM LUNAS) atas nama pelanggan terpilih.",
+                        "Transaksi ini akan dicatat sebagai Piutang (BELUM LUNAS) atas nama penerima terpilih.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -500,7 +501,7 @@ fun CheckoutDialog(
     if (showCustomerPicker) {
         AlertDialog(
             onDismissRequest = { showCustomerPicker = false },
-            title = { Text("Pilih Pelanggan") },
+            title = { Text("Pilih Pelanggan / Penerima") },
             text = {
                 if (customers.isEmpty()) {
                     Text("Belum ada data pelanggan. Tambahkan di tab Pelanggan terlebih dahulu.")
@@ -773,15 +774,17 @@ fun CustomerTab(viewModel: PosViewModel) {
 }
 
 // ==========================================
-// TAB 4: RIWAYAT TRANSAKSI & CETAK STRUK
+// TAB 4: RIWAYAT TRANSAKSI, HAPUS & CETAK NOTA
 // ==========================================
 @Composable
 fun HistoryTab(
     viewModel: PosViewModel,
-    onOpenPrintDialog: (TransactionWithItems) -> Unit
+    onOpenPrintDialog: (TransactionWithItems) -> Unit,
+    onMessage: (String) -> Unit
 ) {
     val transactions by viewModel.transactions.collectAsState()
     var filterUnpaidOnly by remember { mutableStateOf(false) }
+    var txToDelete by remember { mutableStateOf<TransactionWithItems?>(null) }
 
     val displayed = remember(transactions, filterUnpaidOnly) {
         if (filterUnpaidOnly) transactions.filter { it.transaction.status == "BELUM_LUNAS" }
@@ -837,7 +840,7 @@ fun HistoryTab(
                                     fontSize = 12.sp
                                 )
                             }
-                            Text("Pelanggan: ${tx.customerName}")
+                            Text("Penerima: ${tx.customerName}")
                             Text("Metode: ${if (tx.paymentMethod == "TUNAI") "Tunai" else "Bayar Nanti"}")
                             Text(dateStr, fontSize = 12.sp, color = Color.Gray)
                             Spacer(Modifier.height(4.dp))
@@ -848,16 +851,29 @@ fun HistoryTab(
                             )
 
                             Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 OutlinedButton(onClick = { onOpenPrintDialog(txWithItems) }) {
                                     Icon(Icons.Default.Print, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Cetak Struk")
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Cetak")
                                 }
                                 if (isUnpaid) {
                                     Button(onClick = { viewModel.markAsPaid(tx.id) }) {
                                         Text("Lunasi")
                                     }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                OutlinedButton(
+                                    onClick = { txToDelete = txWithItems },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)
+                                ) {
+                                    Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Hapus")
                                 }
                             }
                         }
@@ -866,10 +882,59 @@ fun HistoryTab(
             }
         }
     }
+
+    // Dialog Konfirmasi Hapus Riwayat
+    txToDelete?.let { target ->
+        var restoreStock by remember { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { txToDelete = null },
+            title = { Text("Hapus Riwayat Nota?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Nota ${target.transaction.invoiceNumber} (${rupiah(target.transaction.totalAmount)}) akan dihapus permanen."
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { restoreStock = !restoreStock }
+                    ) {
+                        Checkbox(
+                            checked = restoreStock,
+                            onCheckedChange = { restoreStock = it }
+                        )
+                        Text(
+                            "Kembalikan stok barang (cocok untuk hapus percobaan)",
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteTransaction(target, restoreStock)
+                        txToDelete = null
+                        onMessage(
+                            if (restoreStock) "Riwayat dihapus & stok dikembalikan"
+                            else "Riwayat berhasil dihapus"
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { txToDelete = null }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 // ==========================================
-// DIALOG PREVIEW, EDIT STRUK & CETAK THERMAL 50mm / 80mm
+// DIALOG PREVIEW, EDIT NOTA & CETAK THERMAL 50mm / 80mm
 // ==========================================
 @SuppressLint("MissingPermission")
 @Composable
@@ -894,7 +959,7 @@ fun PrintReceiptDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Cetak Struk Thermal") },
+        title = { Text("Cetak Nota Thermal") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -943,13 +1008,12 @@ fun PrintReceiptDialog(
                     }
                 }
 
-                // Header Preview / Edit Hasil Cetakan
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Hasil Cetakan:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Preview Nota:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Row {
                         if (isEditMode) {
                             TextButton(
@@ -985,20 +1049,22 @@ fun PrintReceiptDialog(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 180.dp, max = 300.dp)
+                            .heightIn(min = 200.dp, max = 320.dp)
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Color(0xFFF5F5F5))
+                            .horizontalScroll(rememberScrollState())
                             .padding(8.dp)
                     ) {
                         Text(
                             text = editableReceipt,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = if (paperSize == ThermalPaperSize.MM_50) 11.sp else 9.sp,
+                            fontSize = if (paperSize == ThermalPaperSize.MM_50) 11.sp else 9.5.sp,
                             lineHeight = 14.sp,
+                            softWrap = false,
                             color = Color.Black
                         )
                     }
