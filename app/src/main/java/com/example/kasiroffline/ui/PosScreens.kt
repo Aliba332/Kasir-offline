@@ -1,9 +1,10 @@
 package com.example.kasiroffline.ui
 
 import android.annotation.SuppressLint
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -205,7 +208,7 @@ fun StoreSettingsDialog(
                 OutlinedTextField(
                     value = storeAddress,
                     onValueChange = { storeAddress = it },
-                    label = { Text("Alamat Toko (Opsional)") },
+                    label = { Text("Alamat Toko") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -883,7 +886,6 @@ fun HistoryTab(
         }
     }
 
-    // Dialog Konfirmasi Hapus Riwayat
     txToDelete?.let { target ->
         var restoreStock by remember { mutableStateOf(true) }
         AlertDialog(
@@ -934,7 +936,7 @@ fun HistoryTab(
 }
 
 // ==========================================
-// DIALOG PREVIEW, EDIT NOTA & CETAK THERMAL 50mm / 80mm
+// DIALOG PREVIEW GAMBAR GARIS SAMBUNG, EDIT & CETAK NOTA
 // ==========================================
 @SuppressLint("MissingPermission")
 @Composable
@@ -951,10 +953,15 @@ fun PrintReceiptDialog(
     val storeSettings by viewModel.storeSettings.collectAsState()
 
     var isEditMode by remember { mutableStateOf(false) }
+    var useSolidGraphic by remember { mutableStateOf(true) }
     var editableReceipt by remember(txWithItems, paperSize, storeSettings) {
         mutableStateOf(
             ThermalPrinterHelper.buildReceiptPreview(txWithItems, storeSettings, paperSize)
         )
+    }
+
+    val previewBitmap = remember(editableReceipt, paperSize) {
+        ThermalPrinterHelper.renderTextToNotaBitmap(editableReceipt, paperSize)
     }
 
     AlertDialog(
@@ -974,6 +981,20 @@ fun PrintReceiptDialog(
                             label = { Text(if (size == ThermalPaperSize.MM_50) "50mm" else "80mm") }
                         )
                     }
+                }
+
+                Text("Mode Cetak:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = useSolidGraphic,
+                        onClick = { useSolidGraphic = true },
+                        label = { Text("Garis Sambung") }
+                    )
+                    FilterChip(
+                        selected = !useSolidGraphic,
+                        onClick = { useSolidGraphic = false },
+                        label = { Text("Teks Biasa") }
+                    )
                 }
 
                 Row(
@@ -1033,7 +1054,7 @@ fun PrintReceiptDialog(
                         TextButton(onClick = { isEditMode = !isEditMode }) {
                             Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isEditMode) "Selesai Edit" else "Edit Teks", fontSize = 12.sp)
+                            Text(if (isEditMode) "Lihat Preview" else "Edit Teks", fontSize = 12.sp)
                         }
                     }
                 }
@@ -1049,23 +1070,21 @@ fun PrintReceiptDialog(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 200.dp, max = 320.dp)
+                            .heightIn(min = 220.dp, max = 340.dp)
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFFF5F5F5))
-                            .horizontalScroll(rememberScrollState())
-                            .padding(8.dp)
+                            .border(1.dp, Color.LightGray)
+                            .background(Color.White)
+                            .padding(4.dp)
                     ) {
-                        Text(
-                            text = editableReceipt,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = if (paperSize == ThermalPaperSize.MM_50) 11.sp else 9.5.sp,
-                            lineHeight = 14.sp,
-                            softWrap = false,
-                            color = Color.Black
+                        Image(
+                            bitmap = previewBitmap.asImageBitmap(),
+                            contentDescription = "Preview Nota Garis Sambung",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -1074,7 +1093,7 @@ fun PrintReceiptDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    viewModel.printReceiptText(editableReceipt) { success, msg ->
+                    viewModel.printReceipt(editableReceipt, useSolidGraphic) { success, msg ->
                         onMessage(msg)
                         if (success) onDismiss()
                     }
