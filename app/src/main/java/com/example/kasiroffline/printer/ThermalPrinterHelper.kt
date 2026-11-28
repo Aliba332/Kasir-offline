@@ -70,7 +70,18 @@ object ThermalPrinterHelper {
         val clean = text.trim()
         if (clean.length >= width) return clean.take(width)
         val leftPad = (width - clean.length) / 2
-        return " ".repeat(leftPad) + clean
+        val rightPad = width - clean.length - leftPad
+        return " ".repeat(leftPad) + clean + " ".repeat(rightPad)
+    }
+
+    private fun formatRow(left: String, right: String, width: Int): String {
+        val spaces = width - left.length - right.length
+        return if (spaces >= 1) {
+            left + " ".repeat(spaces) + right
+        } else {
+            val maxLeft = (width - right.length - 1).coerceAtLeast(1)
+            left.take(maxLeft) + " " + right
+        }
     }
 
     private fun wrapText(text: String, maxWidth: Int): List<String> {
@@ -102,8 +113,9 @@ object ThermalPrinterHelper {
     }
 
     /**
-     * Menghasilkan format Nota dengan Tabel (Nama Produk | Qty | Harga | Jumlah),
-     * Total di tabel paling bawah sebelah kanan, dan Paraf Penerima di kiri bawah.
+     * Menghasilkan Nota 10 baris tabel seperti nota fisik:
+     * BANYAKNYA | NAMA BARANG | HARGA | JUMLAH
+     * Total (Jumlah Rp.) di kanan bawah tabel, Paraf & Terima Kasih di kaki nota.
      */
     fun buildReceiptPreview(
         txWithItems: TransactionWithItems,
@@ -115,103 +127,123 @@ object ThermalPrinterHelper {
         val dateStr = SimpleDateFormat("dd/MM/yy HH:mm", Locale.forLanguageTag("id-ID"))
             .format(Date(tx.createdAt))
 
-        // Lebar kolom tabel agar pas tepat 32 char (50mm) atau 48 char (80mm)
-        val colProd = if (paperSize == ThermalPaperSize.MM_50) 9 else 17
-        val colQty = if (paperSize == ThermalPaperSize.MM_50) 3 else 4
-        val colHarga = if (paperSize == ThermalPaperSize.MM_50) 7 else 10
-        val colJumlah = if (paperSize == ThermalPaperSize.MM_50) 8 else 12
+        // Lebar kolom (dengan 3 garis pemisah '|') agar pas 32 kar (50mm) atau 48 kar (80mm)
+        val colQty = if (paperSize == ThermalPaperSize.MM_50) 4 else 9
+        val colProd = if (paperSize == ThermalPaperSize.MM_50) 10 else 16
+        val colHarga = if (paperSize == ThermalPaperSize.MM_50) 7 else 9
+        val colJumlah = if (paperSize == ThermalPaperSize.MM_50) 8 else 11
 
-        val tableBorder = "+" +
+        val hdrQty = if (paperSize == ThermalPaperSize.MM_50) "BYK" else "BANYAKNYA"
+        val hdrProd = if (paperSize == ThermalPaperSize.MM_50) "NAMA BRG" else "NAMA BARANG"
+
+        val rowDivider = "-".repeat(colQty) + "+" +
             "-".repeat(colProd) + "+" +
-            "-".repeat(colQty) + "+" +
             "-".repeat(colHarga) + "+" +
-            "-".repeat(colJumlah) + "+"
+            "-".repeat(colJumlah)
 
-        val fullBoxBorder = "+" + "-".repeat(w - 2) + "+"
-        val headerTitleProd = if (paperSize == ThermalPaperSize.MM_50) "Produk" else "Nama Produk"
+        val metodeLabel = if (tx.paymentMethod == "TUNAI") "TUNAI" else "BAYAR NANTI"
+        val statusLabel = if (tx.status == "LUNAS") "LUNAS" else "BELUM LUNAS"
 
         return buildString {
-            // Header Toko
-            appendLine(centerText(settings.storeName.ifBlank { "TOKO" }.uppercase(), w))
+            // --- KEPALA NOTA ---
+            appendLine("=".repeat(w))
+            appendLine(centerText(settings.storeName.ifBlank { "TOKO" }.uppercase(), w).trimEnd())
             if (settings.ownerName.isNotBlank()) {
-                appendLine(centerText("Owner: ${settings.ownerName}", w))
+                appendLine(centerText("Owner: ${settings.ownerName}", w).trimEnd())
             }
-            if (settings.ownerPhone.isNotBlank()) {
-                appendLine(centerText("HP: ${settings.ownerPhone}", w))
-            }
-            if (settings.storeAddress.isNotBlank()) {
-                appendLine(centerText(settings.storeAddress, w))
-            }
+            appendLine(centerText("HP: ${settings.ownerPhone.ifBlank { "-" }}", w).trimEnd())
+            appendLine(centerText("Alamat: ${settings.storeAddress.ifBlank { "-" }}", w).trimEnd())
             if (settings.receiptTitle.isNotBlank()) {
-                appendLine(centerText(settings.receiptTitle, w))
+                appendLine(centerText(settings.receiptTitle, w).trimEnd())
             }
+            appendLine("-".repeat(w))
+
+            if (paperSize == ThermalPaperSize.MM_80) {
+                appendLine(formatRow("NOTA NO. ${tx.invoiceNumber}", "Tgl: $dateStr", w))
+            } else {
+                appendLine("NOTA NO. ${tx.invoiceNumber}".take(w))
+                appendLine("Tanggal : $dateStr".take(w))
+            }
+            appendLine("Penerima: ${tx.customerName}".take(w))
+            appendLine("Metode  : $metodeLabel ($statusLabel)".take(w))
             appendLine("=".repeat(w))
 
-            // Info Nota: Nomor, Tanggal, Penerima
-            appendLine("No      : ${tx.invoiceNumber}".take(w))
-            appendLine("Tanggal : $dateStr".take(w))
-            appendLine("Penerima: ${tx.customerName}".take(w))
-
-            // Header Tabel
-            appendLine(tableBorder)
+            // --- HEADER TABEL ---
             appendLine(
-                "|" + headerTitleProd.padEnd(colProd, ' ') +
-                    "|" + "Qty".padStart(colQty, ' ') +
-                    "|" + "Harga".padStart(colHarga, ' ') +
-                    "|" + "Jumlah".padStart(colJumlah, ' ') + "|"
+                centerText(hdrQty, colQty) + "|" +
+                    centerText(hdrProd, colProd) + "|" +
+                    centerText("HARGA", colHarga) + "|" +
+                    centerText("JUMLAH", colJumlah)
             )
-            appendLine(tableBorder)
+            appendLine("=".repeat(w))
 
-            // Isi Baris Tabel (Bisa banyak item, nama produk otomatis turun baris jika panjang)
+            // --- ISI TABEL (MINIMAL 10 BARIS) ---
+            val tableRows = mutableListOf<String>()
             txWithItems.items.forEach { item ->
                 val nameLines = wrapText(item.productName, colProd)
                 nameLines.forEachIndexed { idx, namePart ->
                     val prodCell = namePart.padEnd(colProd, ' ')
                     if (idx == 0) {
-                        val qtyCell = item.qty.toString().takeLast(colQty).padStart(colQty, ' ')
+                        val qtyCell = centerText(item.qty.toString().take(colQty), colQty)
                         val hargaCell = fitNumber(item.priceAtSale, colHarga)
                         val jumlahCell = fitNumber(item.subtotal, colJumlah)
-                        appendLine("|$prodCell|$qtyCell|$hargaCell|$jumlahCell|")
+                        tableRows.add("$qtyCell|$prodCell|$hargaCell|$jumlahCell")
                     } else {
-                        appendLine(
-                            "|$prodCell|${" ".repeat(colQty)}|${" ".repeat(colHarga)}|${" ".repeat(colJumlah)}|"
+                        tableRows.add(
+                            "${" ".repeat(colQty)}|$prodCell|${" ".repeat(colHarga)}|${" ".repeat(colJumlah)}"
                         )
                     }
                 }
             }
 
-            // Total di tabel paling bawah sebelah kanan
-            appendLine(tableBorder)
-            val totalStr = "TOTAL: Rp ${formatMoney(tx.totalAmount)}"
-            appendLine("|" + totalStr.take(w - 2).padStart(w - 2, ' ') + "|")
-            appendLine(fullBoxBorder)
+            val emptyRow = "${" ".repeat(colQty)}|${" ".repeat(colProd)}|${" ".repeat(colHarga)}|${" ".repeat(colJumlah)}"
+            while (tableRows.size < 10) {
+                tableRows.add(emptyRow)
+            }
 
-            // Info Pembayaran
-            val metodeLabel = if (tx.paymentMethod == "TUNAI") "TUNAI" else "BAYAR NANTI"
-            val statusLabel = if (tx.status == "LUNAS") "LUNAS" else "BELUM LUNAS"
-            appendLine("Metode  : $metodeLabel ($statusLabel)".take(w))
+            tableRows.forEach { row ->
+                appendLine(row)
+                appendLine(rowDivider)
+            }
+
+            // --- TOTAL PALING BAWAH SEBELAH KANAN TABEL ---
+            val leftTotalWidth = colQty + 1 + colProd + 1 + colHarga
+            appendLine(
+                "Jumlah Rp.".padStart(leftTotalWidth, ' ') + "|" + fitNumber(tx.totalAmount, colJumlah)
+            )
+            appendLine(" ".repeat(leftTotalWidth + 1) + "=".repeat(colJumlah))
+
             if (tx.paymentMethod == "TUNAI") {
-                appendLine("Bayar   : Rp ${formatMoney(tx.paidAmount)}".take(w))
-                appendLine("Kembali : Rp ${formatMoney(tx.changeAmount)}".take(w))
+                appendLine(
+                    formatRow(
+                        "Bayar: ${formatMoney(tx.paidAmount)}",
+                        "Kembali: ${formatMoney(tx.changeAmount)}",
+                        w
+                    )
+                )
             }
             appendLine("-".repeat(w))
 
-            // Paraf Penerima di bawah sebelah kiri
+            // --- KAKI NOTA: PARAF & TERIMA KASIH ---
             if (settings.showParaf) {
-                appendLine(settings.parafLabel.ifBlank { "Paraf Penerima:" })
+                val paraf = settings.parafLabel.ifBlank { "Paraf Penerima:" }
+                val footer = settings.footerText
+                if (footer.isNotBlank()) {
+                    appendLine(formatRow(paraf, footer, w))
+                } else {
+                    appendLine(paraf)
+                }
                 appendLine("")
                 appendLine("")
                 appendLine("(____________)")
-            }
-
-            if (settings.footerText.isNotBlank()) {
-                appendLine(centerText(settings.footerText, w))
+            } else if (settings.footerText.isNotBlank()) {
+                appendLine(centerText(settings.footerText, w).trimEnd())
             }
         }.trimEnd()
     }
 
     /**
-     * Mencetak teks nota/struk langsung ke Printer Thermal Bluetooth.
+     * Mencetak teks nota langsung ke Printer Thermal Bluetooth.
      */
     @SuppressLint("MissingPermission")
     suspend fun printReceiptText(
@@ -249,8 +281,8 @@ object ThermalPrinterHelper {
 
         val lines = receiptText.lines()
         lines.forEachIndexed { index, line ->
-            if (index == 0) {
-                writeCmd(0x1B, 0x45, 0x01) // Bold nama toko
+            if (index == 1) {
+                writeCmd(0x1B, 0x45, 0x01) // Bold baris Nama Toko
                 writeLine(line)
                 writeCmd(0x1B, 0x45, 0x00)
             } else {
