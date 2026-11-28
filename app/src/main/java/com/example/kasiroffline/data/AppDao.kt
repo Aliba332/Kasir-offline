@@ -45,6 +45,22 @@ interface AppDao {
     @Query("UPDATE transactions SET status = 'LUNAS', paidAmount = totalAmount, changeAmount = 0 WHERE id = :transactionId")
     suspend fun markTransactionAsPaid(transactionId: Long)
 
+    @Delete
+    suspend fun deleteTransaction(transaction: TransactionEntity)
+
+    @Transaction
+    suspend fun deleteTransactionWithOption(
+        txWithItems: TransactionWithItems,
+        restoreStock: Boolean
+    ) {
+        if (restoreStock) {
+            for (item in txWithItems.items) {
+                addStock(item.productId, item.qty)
+            }
+        }
+        deleteTransaction(txWithItems.transaction)
+    }
+
     // Proses checkout atomik: potong stok + simpan transaksi sekaligus
     @Transaction
     suspend fun checkoutTransaction(
