@@ -50,17 +50,21 @@ data class NotaDraft(
     val invoiceNumber: String,
     val dateStr: String,
     val customerName: String,
+    val paymentMethod: String,
+    val isLunas: Boolean,
     val paymentLabel: String,
     val items: List<TransactionItemEntity>,
     val totalAmount: Long,
-    val isTunai: Boolean,
     val paidAmount: Long,
     val changeAmount: Long,
     val extraNote: String = "",
     val showParaf: Boolean = true,
     val parafLabel: String = "Paraf Penerima:",
     val footerText: String = "Terima Kasih"
-)
+) {
+    val isTunai: Boolean get() = paymentMethod == "TUNAI"
+    val remainingAmount: Long get() = if (isLunas) 0L else (totalAmount - paidAmount).coerceAtLeast(0L)
+}
 
 private data class NotaTableRow(
     val qty: String,
@@ -107,8 +111,13 @@ object ThermalPrinterHelper {
         val tx = txWithItems.transaction
         val dateStr = SimpleDateFormat("dd/MM/yy HH:mm", Locale.forLanguageTag("id-ID"))
             .format(Date(tx.createdAt))
-        val metode = if (tx.paymentMethod == "TUNAI") "TUNAI" else "BAYAR NANTI"
-        val status = if (tx.status == "LUNAS") "LUNAS" else "BELUM LUNAS"
+        val metode = when (tx.paymentMethod) {
+            "TUNAI" -> "TUNAI"
+            "BAYAR_SEBAGIAN" -> "BAYAR SEBAGIAN"
+            else -> "BAYAR NANTI"
+        }
+        val isLunas = tx.status == "LUNAS"
+        val status = if (isLunas) "LUNAS" else "BELUM LUNAS"
 
         return NotaDraft(
             storeName = settings.storeName,
@@ -119,10 +128,11 @@ object ThermalPrinterHelper {
             invoiceNumber = tx.invoiceNumber,
             dateStr = dateStr,
             customerName = tx.customerName,
+            paymentMethod = tx.paymentMethod,
+            isLunas = isLunas,
             paymentLabel = "$metode ($status)",
             items = txWithItems.items,
             totalAmount = tx.totalAmount,
-            isTunai = tx.paymentMethod == "TUNAI",
             paidAmount = tx.paidAmount,
             changeAmount = tx.changeAmount,
             extraNote = "",
@@ -189,7 +199,7 @@ object ThermalPrinterHelper {
 
     /**
      * Merender Nota tabel 10 baris menggunakan font bawaan HP (Typeface.DEFAULT),
-     * teks lebih besar, dan garis tabel vektor yang menyambung mulus.
+     * teks lebih besar, garis tabel menyambung, dan rincian Bayar Sebagian.
      */
     fun renderNotaBitmap(draft: NotaDraft, paperSize: ThermalPaperSize): Bitmap {
         val bmpWidth = paperSize.pixelWidth
@@ -199,7 +209,6 @@ object ThermalPrinterHelper {
         val rightX = bmpWidth - leftX
         val usableW = rightX - leftX
 
-        // Ukuran font lebih besar & memakai Typeface.DEFAULT (font bawaan HP)
         val storePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = AndroidColor.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -234,7 +243,6 @@ object ThermalPrinterHelper {
             isAntiAlias = false
         }
 
-        // Koordinat 4 kolom: BANYAKNYA | NAMA BARANG | HARGA | JUMLAH
         val col1W = if (is50) 44f else 98f
         val col2W = if (is50) 152f else 222f
         val col3W = if (is50) 86f else 115f
@@ -244,7 +252,6 @@ object ThermalPrinterHelper {
         val x2 = x1 + col2W
         val x3 = x2 + col3W
 
-        // Siapkan baris tabel (minimal 10 baris)
         val rows = mutableListOf<NotaTableRow>()
         val cellPad = 5f
         draft.items.forEach { item ->
@@ -286,28 +293,33 @@ object ThermalPrinterHelper {
         val tblRowH = if (is50) 32f else 36f
         val totalRowH = if (is50) 34f else 38f
 
-        // Hitung total tinggi gambar secara presisi
-        var h = 14f // padding atas
+        var h = 14f
         h += storeRowH
         if (draft.ownerName.isNotBlank()) h += infoRowH
-        h += infoRowH // HP
+        h += infoRowH
         h += addrLines.size * infoRowH
         if (draft.receiptTitle.isNotBlank()) h += infoRowH
-        h += 10f // garis pemisah
-        h += infoRowH * 4 // Nota No, Tgl, Penerima, Metode
+        h += 10f
+        h += infoRowH * 4
         h += 8f
         h += tblHeaderH
         h += rows.size * tblRowH
-        h += totalRowH + 8f // Jumlah Rp. + double line
-        if (draft.isTunai) h += infoRowH
+        h += totalRowH + 10f
+        if (draft.isTunai) {
+            h += infoRowH
+        } else {
+            if (draft.paidAmount > 0L) h += infoRowH
+            h += infoRowH
+            if (draft.changeAmount > 0L) h += infoRowH
+        }
         h += extraLines.size * infoRowH
-        h += 12f
+        h += 10f
         if (draft.showParaf) {
             h += infoRowH + 54f + infoRowH
         } else if (draft.footerText.isNotBlank()) {
             h += infoRowH
         }
-        h += 16f // padding bawah
+        h += 16f
 
         val bitmap = Bitmap.createBitmap(bmpWidth, h.toInt().coerceAtLeast(120), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -499,8 +511,6 @@ object ThermalPrinterHelper {
         }
 
         val tableBottom10Y = y
-
-        // Garis vertikal tabel (2 garis pertama berhenti di baris ke-10, garis ke-3 turun sampai Total)
         canvas.drawLine(x1, tableTopY, x1, tableBottom10Y, linePaint)
         canvas.drawLine(x2, tableTopY, x2, tableBottom10Y, linePaint)
 
@@ -527,11 +537,11 @@ object ThermalPrinterHelper {
         y += totalRowH
         canvas.drawLine(x3, tableTopY, x3, y, linePaint)
 
-        // Garis ganda di bawah total
         canvas.drawLine(x3, y, rightX, y, linePaint)
         canvas.drawLine(x3, y + 4f, rightX, y + 4f, linePaint)
         y += 10f
 
+        // --- RINCIAN BAYAR / BAYAR SEBAGIAN / SISA TAGIHAN ---
         if (draft.isTunai) {
             val payBase = baselineCentered(y, infoRowH, infoPaint)
             drawTextFit(
@@ -553,6 +563,75 @@ object ThermalPrinterHelper {
                 Paint.Align.RIGHT
             )
             y += infoRowH
+        } else {
+            if (draft.paidAmount > 0L) {
+                val dpBase = baselineCentered(y, infoRowH, infoPaint)
+                val dpLabel = if (draft.isLunas) "Sudah Dibayar :" else "Bayar Sebagian :"
+                drawTextFit(
+                    canvas,
+                    dpLabel,
+                    leftX,
+                    dpBase,
+                    usableW * 0.55f,
+                    infoPaint,
+                    Paint.Align.LEFT
+                )
+                drawTextFit(
+                    canvas,
+                    "Rp ${formatMoney(draft.paidAmount)}",
+                    rightX,
+                    dpBase,
+                    usableW * 0.43f,
+                    infoBoldPaint,
+                    Paint.Align.RIGHT
+                )
+                y += infoRowH
+            }
+
+            val remBase = baselineCentered(y, infoRowH, infoBoldPaint)
+            drawTextFit(
+                canvas,
+                "Sisa Tagihan :",
+                leftX,
+                remBase,
+                usableW * 0.50f,
+                infoBoldPaint,
+                Paint.Align.LEFT
+            )
+            val remVal = if (draft.isLunas) "Rp 0 (LUNAS)" else "Rp ${formatMoney(draft.remainingAmount)}"
+            drawTextFit(
+                canvas,
+                remVal,
+                rightX,
+                remBase,
+                usableW * 0.48f,
+                infoBoldPaint,
+                Paint.Align.RIGHT
+            )
+            y += infoRowH
+
+            if (draft.changeAmount > 0L) {
+                val chgBase = baselineCentered(y, infoRowH, infoPaint)
+                drawTextFit(
+                    canvas,
+                    "Kembali :",
+                    leftX,
+                    chgBase,
+                    usableW * 0.50f,
+                    infoPaint,
+                    Paint.Align.LEFT
+                )
+                drawTextFit(
+                    canvas,
+                    "Rp ${formatMoney(draft.changeAmount)}",
+                    rightX,
+                    chgBase,
+                    usableW * 0.48f,
+                    infoPaint,
+                    Paint.Align.RIGHT
+                )
+                y += infoRowH
+            }
         }
 
         extraLines.forEach { line ->
@@ -610,9 +689,6 @@ object ThermalPrinterHelper {
         return bitmap
     }
 
-    /**
-     * Mencetak Bitmap nota (font bawaan HP + garis sambung) ke Printer Thermal Bluetooth.
-     */
     @SuppressLint("MissingPermission")
     suspend fun printNotaBitmap(
         context: Context,
@@ -695,9 +771,6 @@ object ThermalPrinterHelper {
         }
     }
 
-    /**
-     * Fallback mode teks biasa (jika printer tidak mendukung cetak gambar).
-     */
     @SuppressLint("MissingPermission")
     suspend fun printNotaPlainText(
         context: Context,
@@ -731,6 +804,16 @@ object ThermalPrinterHelper {
                 appendLine("Jumlah Rp. ${formatMoney(draft.totalAmount)}")
                 if (draft.isTunai) {
                     appendLine("Bayar: Rp ${formatMoney(draft.paidAmount)} | Kembali: Rp ${formatMoney(draft.changeAmount)}")
+                } else {
+                    if (draft.paidAmount > 0L) {
+                        val dpLbl = if (draft.isLunas) "Sudah Dibayar" else "Bayar Sebagian"
+                        appendLine("$dpLbl: Rp ${formatMoney(draft.paidAmount)}")
+                    }
+                    val remVal = if (draft.isLunas) "Rp 0 (LUNAS)" else "Rp ${formatMoney(draft.remainingAmount)}"
+                    appendLine("Sisa Tagihan  : $remVal")
+                    if (draft.changeAmount > 0L) {
+                        appendLine("Kembali       : Rp ${formatMoney(draft.changeAmount)}")
+                    }
                 }
                 if (draft.extraNote.isNotBlank()) appendLine("Ket: ${draft.extraNote}")
                 appendLine(line)
