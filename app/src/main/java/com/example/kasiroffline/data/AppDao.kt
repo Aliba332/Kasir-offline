@@ -42,8 +42,16 @@ interface AppDao {
     @Insert
     suspend fun insertTransactionItems(items: List<TransactionItemEntity>)
 
-    @Query("UPDATE transactions SET status = 'LUNAS', paidAmount = totalAmount, changeAmount = 0 WHERE id = :transactionId")
-    suspend fun markTransactionAsPaid(transactionId: Long)
+    // Tambah pembayaran (bisa cicil sebagian atau langsung lunasi)
+    @Query("""
+        UPDATE transactions
+        SET paidAmount = CASE WHEN paidAmount + :amount >= totalAmount THEN totalAmount ELSE paidAmount + :amount END,
+            status = CASE WHEN paidAmount + :amount >= totalAmount THEN 'LUNAS' ELSE 'BELUM_LUNAS' END,
+            paymentMethod = CASE WHEN paymentMethod = 'BAYAR_NANTI' AND paidAmount + :amount < totalAmount AND :amount > 0 THEN 'BAYAR_SEBAGIAN' ELSE paymentMethod END,
+            changeAmount = CASE WHEN paidAmount + :amount > totalAmount THEN (paidAmount + :amount) - totalAmount ELSE 0 END
+        WHERE id = :transactionId
+    """)
+    suspend fun addPayment(transactionId: Long, amount: Long)
 
     @Delete
     suspend fun deleteTransaction(transaction: TransactionEntity)
@@ -61,7 +69,6 @@ interface AppDao {
         deleteTransaction(txWithItems.transaction)
     }
 
-    // Proses checkout atomik: potong stok + simpan transaksi sekaligus
     @Transaction
     suspend fun checkoutTransaction(
         transaction: TransactionEntity,
