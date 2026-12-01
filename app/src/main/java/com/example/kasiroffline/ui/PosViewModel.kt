@@ -23,7 +23,7 @@ data class CartItem(
     val subtotal: Long get() = product.price * qty
 }
 
-enum class PaymentMethod { TUNAI, BAYAR_NANTI }
+enum class PaymentMethod { TUNAI, BAYAR_SEBAGIAN, BAYAR_NANTI }
 
 class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).appDao()
@@ -57,7 +57,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedPrinter = MutableStateFlow<BluetoothDevice?>(null)
     val selectedPrinter: StateFlow<BluetoothDevice?> = _selectedPrinter.asStateFlow()
 
-    // --- PENGATURAN TOKO & NOTA ---
     private fun loadSettings(): StoreSettings {
         return StoreSettings(
             storeName = prefs.getString("store_name", "TOKO MAJU JAYA") ?: "TOKO MAJU JAYA",
@@ -139,8 +138,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             onError("Keranjang masih kosong")
             return
         }
-        if (paymentMethod == PaymentMethod.BAYAR_NANTI && customer == null) {
-            onError("Pembayaran 'Bayar Nanti' wajib memilih nama pelanggan!")
+        if (paymentMethod != PaymentMethod.TUNAI && customer == null) {
+            onError("Pembayaran 'Bayar Sebagian' / 'Bayar Nanti' wajib memilih pelanggan!")
             return
         }
         val total = currentCart.sumOf { it.subtotal }
@@ -148,19 +147,41 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             onError("Nominal pembayaran tunai kurang dari total belanja!")
             return
         }
+        if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) {
+            if (paidAmount <= 0L) {
+                onError("Masukkan nominal bayar sebagian (lebih dari Rp 0)")
+                return
+            }
+            if (paidAmount >= total) {
+                onError("Nominal sudah mencapai total belanja. Gunakan metode Tunai.")
+                return
+            }
+        }
 
         val now = System.currentTimeMillis()
         val invCode = "INV-" + SimpleDateFormat("yyMMddHHmmss", Locale.getDefault()).format(Date(now))
+
+        val methodStr = when (paymentMethod) {
+            PaymentMethod.TUNAI -> "TUNAI"
+            PaymentMethod.BAYAR_SEBAGIAN -> "BAYAR_SEBAGIAN"
+            PaymentMethod.BAYAR_NANTI -> "BAYAR_NANTI"
+        }
         val isTunai = paymentMethod == PaymentMethod.TUNAI
+        val savedPaid = when (paymentMethod) {
+            PaymentMethod.TUNAI -> paidAmount
+            PaymentMethod.BAYAR_SEBAGIAN -> paidAmount
+            PaymentMethod.BAYAR_NANTI -> 0L
+        }
+        val savedChange = if (isTunai) (paidAmount - total).coerceAtLeast(0L) else 0L
 
         val txEntity = TransactionEntity(
             invoiceNumber = invCode,
             customerId = customer?.id,
             customerName = customer?.name ?: "Pelanggan Umum",
             totalAmount = total,
-            paidAmount = if (isTunai) paidAmount else 0L,
-            changeAmount = if (isTunai) (paidAmount - total).coerceAtLeast(0L) else 0L,
-            paymentMethod = if (isTunai) "TUNAI" else "BAYAR_NANTI",
+            paidAmount = savedPaid,
+            changeAmount = savedChange,
+            paymentMethod = methodStr,
             status = if (isTunai) "LUNAS" else "BELUM_LUNAS",
             createdAt = now
         )
@@ -190,8 +211,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun markAsPaid(txId: Long) {
-        viewModelScope.launch { dao.markTransactionAsPaid(txId) }
+    fun addPayment(txId: Long, amount: Long) {
+        if (amount <= 0L) return
+        viewModelScope.launch { dao.addPayment(txId, amount) }
     }
 
     fun deleteTransaction(txWithItems: TransactionWithItems, restoreStock: Boolean) {
