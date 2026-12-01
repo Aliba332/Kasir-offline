@@ -42,28 +42,31 @@ interface AppDao {
     @Insert
     suspend fun insertTransactionItems(items: List<TransactionItemEntity>)
 
-    @Query("UPDATE transactions SET status = 'LUNAS', paidAmount = totalAmount, changeAmount = 0 WHERE id = :transactionId")
-    suspend fun markTransactionAsPaid(transactionId: Long)
+    @Query("SELECT * FROM transactions WHERE id = :transactionId LIMIT 1")
+    suspend fun getTransactionById(transactionId: Long): TransactionEntity?
 
-    @Query(
-        """
-        UPDATE transactions
-        SET paidAmount = CASE
-                WHEN paidAmount + :additionalPaid >= totalAmount THEN totalAmount
-                ELSE paidAmount + :additionalPaid
-            END,
-            changeAmount = CASE
-                WHEN paidAmount + :additionalPaid > totalAmount THEN (paidAmount + :additionalPaid) - totalAmount
-                ELSE 0
-            END,
-            status = CASE
-                WHEN paidAmount + :additionalPaid >= totalAmount THEN 'LUNAS'
-                ELSE 'BELUM_LUNAS'
-            END
-        WHERE id = :transactionId
-        """
-    )
-    suspend fun addPartialPayment(transactionId: Long, additionalPaid: Long)
+    @Update
+    suspend fun updateTransaction(transaction: TransactionEntity)
+
+    @Transaction
+    suspend fun addPartialPayment(transactionId: Long, additionalPaid: Long) {
+        val tx = getTransactionById(transactionId) ?: return
+        val newTotalPaid = tx.paidAmount + additionalPaid
+        val updated = if (newTotalPaid >= tx.totalAmount) {
+            tx.copy(
+                paidAmount = tx.totalAmount,
+                changeAmount = (newTotalPaid - tx.totalAmount).coerceAtLeast(0L),
+                status = "LUNAS"
+            )
+        } else {
+            tx.copy(
+                paidAmount = newTotalPaid,
+                changeAmount = 0L,
+                status = "BELUM_LUNAS"
+            )
+        }
+        updateTransaction(updated)
+    }
 
     @Delete
     suspend fun deleteTransaction(transaction: TransactionEntity)
