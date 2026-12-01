@@ -42,16 +42,28 @@ interface AppDao {
     @Insert
     suspend fun insertTransactionItems(items: List<TransactionItemEntity>)
 
-    // Tambah pembayaran (bisa cicil sebagian atau langsung lunasi)
-    @Query("""
+    @Query("UPDATE transactions SET status = 'LUNAS', paidAmount = totalAmount, changeAmount = 0 WHERE id = :transactionId")
+    suspend fun markTransactionAsPaid(transactionId: Long)
+
+    @Query(
+        """
         UPDATE transactions
-        SET paidAmount = CASE WHEN paidAmount + :amount >= totalAmount THEN totalAmount ELSE paidAmount + :amount END,
-            status = CASE WHEN paidAmount + :amount >= totalAmount THEN 'LUNAS' ELSE 'BELUM_LUNAS' END,
-            paymentMethod = CASE WHEN paymentMethod = 'BAYAR_NANTI' AND paidAmount + :amount < totalAmount AND :amount > 0 THEN 'BAYAR_SEBAGIAN' ELSE paymentMethod END,
-            changeAmount = CASE WHEN paidAmount + :amount > totalAmount THEN (paidAmount + :amount) - totalAmount ELSE 0 END
+        SET paidAmount = CASE
+                WHEN paidAmount + :additionalPaid >= totalAmount THEN totalAmount
+                ELSE paidAmount + :additionalPaid
+            END,
+            changeAmount = CASE
+                WHEN paidAmount + :additionalPaid > totalAmount THEN (paidAmount + :additionalPaid) - totalAmount
+                ELSE 0
+            END,
+            status = CASE
+                WHEN paidAmount + :additionalPaid >= totalAmount THEN 'LUNAS'
+                ELSE 'BELUM_LUNAS'
+            END
         WHERE id = :transactionId
-    """)
-    suspend fun addPayment(transactionId: Long, amount: Long)
+        """
+    )
+    suspend fun addPartialPayment(transactionId: Long, additionalPaid: Long)
 
     @Delete
     suspend fun deleteTransaction(transaction: TransactionEntity)
