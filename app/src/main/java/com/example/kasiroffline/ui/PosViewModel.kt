@@ -89,7 +89,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
-    // --- KERANJANG ---
     fun addToCart(product: ProductEntity): String? {
         if (product.stock <= 0) return "Stok ${product.name} habis!"
         val currentList = _cart.value.toMutableList()
@@ -125,7 +124,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         _cart.value = emptyList()
     }
 
-    // --- CHECKOUT & RIWAYAT ---
     fun checkout(
         customer: CustomerEntity?,
         paymentMethod: PaymentMethod,
@@ -138,10 +136,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             onError("Keranjang masih kosong")
             return
         }
-        if (paymentMethod != PaymentMethod.TUNAI && customer == null) {
-            onError("Pembayaran 'Bayar Sebagian' / 'Bayar Nanti' wajib memilih pelanggan!")
+        if ((paymentMethod == PaymentMethod.BAYAR_NANTI || paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) && customer == null) {
+            onError("Pembayaran '${if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) "Bayar Sebagian" else "Bayar Nanti"}' wajib memilih nama penerima / pelanggan!")
             return
         }
+
         val total = currentCart.sumOf { it.subtotal }
         if (paymentMethod == PaymentMethod.TUNAI && paidAmount < total) {
             onError("Nominal pembayaran tunai kurang dari total belanja!")
@@ -149,11 +148,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) {
             if (paidAmount <= 0L) {
-                onError("Masukkan nominal bayar sebagian (lebih dari Rp 0)")
+                onError("Masukkan nominal bayar sebagian (harus lebih dari Rp 0)!")
                 return
             }
             if (paidAmount >= total) {
-                onError("Nominal sudah mencapai total belanja. Gunakan metode Tunai.")
+                onError("Nominal bayar sudah mencapai total belanja, silakan pilih metode Tunai.")
                 return
             }
         }
@@ -166,23 +165,19 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             PaymentMethod.BAYAR_SEBAGIAN -> "BAYAR_SEBAGIAN"
             PaymentMethod.BAYAR_NANTI -> "BAYAR_NANTI"
         }
-        val isTunai = paymentMethod == PaymentMethod.TUNAI
-        val savedPaid = when (paymentMethod) {
-            PaymentMethod.TUNAI -> paidAmount
-            PaymentMethod.BAYAR_SEBAGIAN -> paidAmount
-            PaymentMethod.BAYAR_NANTI -> 0L
-        }
-        val savedChange = if (isTunai) (paidAmount - total).coerceAtLeast(0L) else 0L
+        val actualPaid = if (paymentMethod == PaymentMethod.BAYAR_NANTI) 0L else paidAmount
+        val change = if (paymentMethod == PaymentMethod.TUNAI) (paidAmount - total).coerceAtLeast(0L) else 0L
+        val statusStr = if (paymentMethod == PaymentMethod.TUNAI) "LUNAS" else "BELUM_LUNAS"
 
         val txEntity = TransactionEntity(
             invoiceNumber = invCode,
             customerId = customer?.id,
             customerName = customer?.name ?: "Pelanggan Umum",
             totalAmount = total,
-            paidAmount = savedPaid,
-            changeAmount = savedChange,
+            paidAmount = actualPaid,
+            changeAmount = change,
             paymentMethod = methodStr,
-            status = if (isTunai) "LUNAS" else "BELUM_LUNAS",
+            status = statusStr,
             createdAt = now
         )
 
@@ -211,9 +206,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addPayment(txId: Long, amount: Long) {
-        if (amount <= 0L) return
-        viewModelScope.launch { dao.addPayment(txId, amount) }
+    fun payInstallment(txId: Long, additionalPaid: Long) {
+        if (additionalPaid <= 0L) return
+        viewModelScope.launch {
+            dao.addPartialPayment(txId, additionalPaid)
+        }
     }
 
     fun deleteTransaction(txWithItems: TransactionWithItems, restoreStock: Boolean) {
@@ -222,7 +219,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- STOK BARANG ---
     fun saveProduct(id: Long?, name: String, price: Long, stock: Int, unit: String) {
         viewModelScope.launch {
             dao.upsertProduct(
@@ -245,7 +241,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { dao.deleteProduct(product) }
     }
 
-    // --- PELANGGAN ---
     fun saveCustomer(id: Long?, name: String, phone: String, notes: String) {
         viewModelScope.launch {
             dao.upsertCustomer(
@@ -263,7 +258,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { dao.deleteCustomer(customer) }
     }
 
-    // --- PRINTER ---
     fun setPaperSize(size: ThermalPaperSize) {
         _paperSize.value = size
         prefs.edit().putString("paper_size", size.name).apply()
