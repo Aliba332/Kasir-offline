@@ -14,6 +14,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.example.kasiroffline.data.TransactionItemEntity
 import com.example.kasiroffline.data.TransactionWithItems
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,8 +26,8 @@ import java.util.Locale
 import java.util.UUID
 
 enum class ThermalPaperSize(val label: String, val charWidth: Int, val pixelWidth: Int) {
-    MM_50("50mm / 58mm (32 kar)", 32, 384),
-    MM_80("80mm (48 kar)", 48, 576)
+    MM_50("50mm / 58mm", 32, 384),
+    MM_80("80mm", 48, 576)
 }
 
 data class StoreSettings(
@@ -38,6 +39,34 @@ data class StoreSettings(
     val showParaf: Boolean = true,
     val parafLabel: String = "Paraf Penerima:",
     val footerText: String = "Terima Kasih"
+)
+
+data class NotaDraft(
+    val storeName: String,
+    val ownerName: String,
+    val ownerPhone: String,
+    val storeAddress: String,
+    val receiptTitle: String,
+    val invoiceNumber: String,
+    val dateStr: String,
+    val customerName: String,
+    val paymentLabel: String,
+    val items: List<TransactionItemEntity>,
+    val totalAmount: Long,
+    val isTunai: Boolean,
+    val paidAmount: Long,
+    val changeAmount: Long,
+    val extraNote: String = "",
+    val showParaf: Boolean = true,
+    val parafLabel: String = "Paraf Penerima:",
+    val footerText: String = "Terima Kasih"
+)
+
+private data class NotaTableRow(
+    val qty: String,
+    val name: String,
+    val harga: String,
+    val jumlah: String
 )
 
 object ThermalPrinterHelper {
@@ -71,283 +100,524 @@ object ThermalPrinterHelper {
         return nf.format(amount)
     }
 
-    private fun centerText(text: String, width: Int): String {
-        val clean = text.trim()
-        if (clean.length >= width) return clean.take(width)
-        val leftPad = (width - clean.length) / 2
-        val rightPad = width - clean.length - leftPad
-        return " ".repeat(leftPad) + clean + " ".repeat(rightPad)
-    }
-
-    private fun formatRow(left: String, right: String, width: Int): String {
-        val spaces = width - left.length - right.length
-        return if (spaces >= 1) {
-            left + " ".repeat(spaces) + right
-        } else {
-            val maxLeft = (width - right.length - 1).coerceAtLeast(1)
-            left.take(maxLeft) + " " + right
-        }
-    }
-
-    private fun wrapText(text: String, maxWidth: Int): List<String> {
-        val clean = text.trim()
-        if (clean.isEmpty()) return listOf("")
-        val result = mutableListOf<String>()
-        var remaining = clean
-        while (remaining.length > maxWidth) {
-            val slice = remaining.take(maxWidth)
-            val lastSpace = slice.lastIndexOf(' ')
-            if (lastSpace > 0) {
-                result.add(remaining.substring(0, lastSpace))
-                remaining = remaining.substring(lastSpace + 1).trimStart()
-            } else {
-                result.add(slice)
-                remaining = remaining.substring(maxWidth)
-            }
-        }
-        if (remaining.isNotEmpty()) {
-            result.add(remaining)
-        }
-        return result
-    }
-
-    private fun fitNumber(amount: Long, width: Int): String {
-        val formatted = formatMoney(amount)
-        val str = if (formatted.length <= width) formatted else amount.toString().takeLast(width)
-        return str.padStart(width, ' ')
-    }
-
-    /**
-     * Menghasilkan teks nota 10 baris dengan simbol garis sambung (─ │ ┬ ┴ ┼ ═).
-     */
-    fun buildReceiptPreview(
+    fun createNotaDraft(
         txWithItems: TransactionWithItems,
-        settings: StoreSettings,
-        paperSize: ThermalPaperSize
-    ): String {
-        val w = paperSize.charWidth
+        settings: StoreSettings
+    ): NotaDraft {
         val tx = txWithItems.transaction
         val dateStr = SimpleDateFormat("dd/MM/yy HH:mm", Locale.forLanguageTag("id-ID"))
             .format(Date(tx.createdAt))
+        val metode = if (tx.paymentMethod == "TUNAI") "TUNAI" else "BAYAR NANTI"
+        val status = if (tx.status == "LUNAS") "LUNAS" else "BELUM LUNAS"
 
-        val colQty = if (paperSize == ThermalPaperSize.MM_50) 4 else 9
-        val colProd = if (paperSize == ThermalPaperSize.MM_50) 10 else 16
-        val colHarga = if (paperSize == ThermalPaperSize.MM_50) 7 else 9
-        val colJumlah = if (paperSize == ThermalPaperSize.MM_50) 8 else 11
+        return NotaDraft(
+            storeName = settings.storeName,
+            ownerName = settings.ownerName,
+            ownerPhone = settings.ownerPhone,
+            storeAddress = settings.storeAddress,
+            receiptTitle = settings.receiptTitle,
+            invoiceNumber = tx.invoiceNumber,
+            dateStr = dateStr,
+            customerName = tx.customerName,
+            paymentLabel = "$metode ($status)",
+            items = txWithItems.items,
+            totalAmount = tx.totalAmount,
+            isTunai = tx.paymentMethod == "TUNAI",
+            paidAmount = tx.paidAmount,
+            changeAmount = tx.changeAmount,
+            extraNote = "",
+            showParaf = settings.showParaf,
+            parafLabel = settings.parafLabel,
+            footerText = settings.footerText
+        )
+    }
 
-        val hdrQty = if (paperSize == ThermalPaperSize.MM_50) "BYK" else "BANYAKNYA"
-        val hdrProd = if (paperSize == ThermalPaperSize.MM_50) "NAMA BRG" else "NAMA BARANG"
+    private fun wrapTextByPixel(text: String, paint: Paint, maxWidth: Float): List<String> {
+        val clean = text.trim()
+        if (clean.isEmpty()) return emptyList()
+        val lines = mutableListOf<String>()
+        val words = clean.split(Regex("\\s+"))
+        var current = ""
 
-        val topTableLine = "─".repeat(colQty) + "┬" +
-            "─".repeat(colProd) + "┬" +
-            "─".repeat(colHarga) + "┬" +
-            "─".repeat(colJumlah)
-
-        val rowDivider = "─".repeat(colQty) + "┼" +
-            "─".repeat(colProd) + "┼" +
-            "─".repeat(colHarga) + "┼" +
-            "─".repeat(colJumlah)
-
-        val bottomTableLine = "─".repeat(colQty) + "┴" +
-            "─".repeat(colProd) + "┴" +
-            "─".repeat(colHarga) + "┼" +
-            "─".repeat(colJumlah)
-
-        val metodeLabel = if (tx.paymentMethod == "TUNAI") "TUNAI" else "BAYAR NANTI"
-        val statusLabel = if (tx.status == "LUNAS") "LUNAS" else "BELUM LUNAS"
-
-        return buildString {
-            // --- KEPALA NOTA ---
-            appendLine("═".repeat(w))
-            appendLine(centerText(settings.storeName.ifBlank { "TOKO" }.uppercase(), w).trimEnd())
-            if (settings.ownerName.isNotBlank()) {
-                appendLine(centerText("Owner: ${settings.ownerName}", w).trimEnd())
-            }
-            appendLine(centerText("HP: ${settings.ownerPhone.ifBlank { "-" }}", w).trimEnd())
-            appendLine(centerText("Alamat: ${settings.storeAddress.ifBlank { "-" }}", w).trimEnd())
-            if (settings.receiptTitle.isNotBlank()) {
-                appendLine(centerText(settings.receiptTitle, w).trimEnd())
-            }
-            appendLine("─".repeat(w))
-
-            if (paperSize == ThermalPaperSize.MM_80) {
-                appendLine(formatRow("NOTA NO. ${tx.invoiceNumber}", "Tgl: $dateStr", w))
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = candidate
             } else {
-                appendLine("NOTA NO. ${tx.invoiceNumber}".take(w))
-                appendLine("Tanggal : $dateStr".take(w))
-            }
-            appendLine("Penerima: ${tx.customerName}".take(w))
-            appendLine("Metode  : $metodeLabel ($statusLabel)".take(w))
-
-            // --- HEADER TABEL ---
-            appendLine(topTableLine)
-            appendLine(
-                centerText(hdrQty, colQty) + "│" +
-                    centerText(hdrProd, colProd) + "│" +
-                    centerText("HARGA", colHarga) + "│" +
-                    centerText("JUMLAH", colJumlah)
-            )
-            appendLine(rowDivider)
-
-            // --- ISI TABEL (MINIMAL 10 BARIS) ---
-            val tableRows = mutableListOf<String>()
-            txWithItems.items.forEach { item ->
-                val nameLines = wrapText(item.productName, colProd)
-                nameLines.forEachIndexed { idx, namePart ->
-                    val prodCell = namePart.padEnd(colProd, ' ')
-                    if (idx == 0) {
-                        val qtyCell = centerText(item.qty.toString().take(colQty), colQty)
-                        val hargaCell = fitNumber(item.priceAtSale, colHarga)
-                        val jumlahCell = fitNumber(item.subtotal, colJumlah)
-                        tableRows.add("$qtyCell│$prodCell│$hargaCell│$jumlahCell")
-                    } else {
-                        tableRows.add(
-                            "${" ".repeat(colQty)}│$prodCell│${" ".repeat(colHarga)}│${" ".repeat(colJumlah)}"
-                        )
+                if (current.isNotEmpty()) {
+                    lines.add(current)
+                    current = ""
+                }
+                if (paint.measureText(word) <= maxWidth) {
+                    current = word
+                } else {
+                    var rem = word
+                    while (rem.isNotEmpty()) {
+                        val count = paint.breakText(rem, true, maxWidth, null).coerceAtLeast(1)
+                        lines.add(rem.substring(0, count))
+                        rem = rem.substring(count)
                     }
                 }
             }
+        }
+        if (current.isNotEmpty()) lines.add(current)
+        return lines
+    }
 
-            val emptyRow = "${" ".repeat(colQty)}│${" ".repeat(colProd)}│${" ".repeat(colHarga)}│${" ".repeat(colJumlah)}"
-            while (tableRows.size < 10) {
-                tableRows.add(emptyRow)
-            }
+    private fun drawTextFit(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        baselineY: Float,
+        maxWidth: Float,
+        basePaint: Paint,
+        align: Paint.Align
+    ) {
+        if (text.isEmpty()) return
+        val p = Paint(basePaint).apply { textAlign = align }
+        val w = p.measureText(text)
+        if (w > maxWidth && maxWidth > 10f) {
+            p.textSize = basePaint.textSize * (maxWidth / w)
+        }
+        canvas.drawText(text, x, baselineY, p)
+    }
 
-            tableRows.forEachIndexed { idx, row ->
-                appendLine(row)
-                if (idx < tableRows.lastIndex) {
-                    appendLine(rowDivider)
-                } else {
-                    appendLine(bottomTableLine)
-                }
-            }
-
-            // --- TOTAL PALING BAWAH SEBELAH KANAN TABEL ---
-            val leftTotalWidth = colQty + 1 + colProd + 1 + colHarga
-            appendLine(
-                "Jumlah Rp.".padStart(leftTotalWidth, ' ') + "│" + fitNumber(tx.totalAmount, colJumlah)
-            )
-            appendLine(" ".repeat(leftTotalWidth + 1) + "═".repeat(colJumlah))
-
-            if (tx.paymentMethod == "TUNAI") {
-                appendLine(
-                    formatRow(
-                        "Bayar: ${formatMoney(tx.paidAmount)}",
-                        "Kembali: ${formatMoney(tx.changeAmount)}",
-                        w
-                    )
-                )
-            }
-            appendLine("─".repeat(w))
-
-            // --- KAKI NOTA: PARAF & TERIMA KASIH ---
-            if (settings.showParaf) {
-                val paraf = settings.parafLabel.ifBlank { "Paraf Penerima:" }
-                val footer = settings.footerText
-                if (footer.isNotBlank()) {
-                    appendLine(formatRow(paraf, footer, w))
-                } else {
-                    appendLine(paraf)
-                }
-                appendLine("")
-                appendLine("")
-                appendLine("(____________)")
-            } else if (settings.footerText.isNotBlank()) {
-                appendLine(centerText(settings.footerText, w).trimEnd())
-            }
-        }.trimEnd()
+    private fun baselineCentered(rowTop: Float, rowHeight: Float, paint: Paint): Float {
+        val fm = paint.fontMetrics
+        return rowTop + (rowHeight - (fm.descent - fm.ascent)) / 2f - fm.ascent
     }
 
     /**
-     * Merender teks nota menjadi Bitmap beresolusi printer thermal dengan garis tabel vektor
-     * yang menyambung mulus tanpa putus-putus.
+     * Merender Nota tabel 10 baris menggunakan font bawaan HP (Typeface.DEFAULT),
+     * teks lebih besar, dan garis tabel vektor yang menyambung mulus.
      */
-    fun renderTextToNotaBitmap(receiptText: String, paperSize: ThermalPaperSize): Bitmap {
+    fun renderNotaBitmap(draft: NotaDraft, paperSize: ThermalPaperSize): Bitmap {
         val bmpWidth = paperSize.pixelWidth
-        val marginX = if (paperSize == ThermalPaperSize.MM_50) 8f else 12f
-        val usableW = bmpWidth - marginX * 2f
-        val targetCharW = usableW / paperSize.charWidth
+        val is50 = paperSize == ThermalPaperSize.MM_50
 
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val leftX = if (is50) 4f else 8f
+        val rightX = bmpWidth - leftX
+        val usableW = rightX - leftX
+
+        // Ukuran font lebih besar & memakai Typeface.DEFAULT (font bawaan HP)
+        val storePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = AndroidColor.BLACK
-            typeface = Typeface.MONOSPACE
-            textSize = 19f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (is50) 28f else 34f
         }
-        val measured = textPaint.measureText("M").coerceAtLeast(1f)
-        textPaint.textSize = 19f * (targetCharW / measured)
-        val charW = textPaint.measureText("M")
-
-        val boldPaint = Paint(textPaint).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        val infoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.BLACK
+            typeface = Typeface.DEFAULT
+            textSize = if (is50) 20f else 24f
         }
-
+        val infoBoldPaint = Paint(infoPaint).apply {
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val tableHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.BLACK
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (is50) 17f else 20f
+        }
+        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.BLACK
+            typeface = Typeface.DEFAULT
+            textSize = if (is50) 21f else 24f
+        }
+        val totalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.BLACK
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (is50) 22f else 26f
+        }
         val linePaint = Paint().apply {
             color = AndroidColor.BLACK
             strokeWidth = 2f
             isAntiAlias = false
         }
 
-        val rowHeight = 28f
-        val paddingY = 16f
-        val lines = receiptText.lines().ifEmpty { listOf("") }
-        val bmpHeight = (paddingY * 2f + lines.size * rowHeight).toInt().coerceAtLeast(100)
+        // Koordinat 4 kolom: BANYAKNYA | NAMA BARANG | HARGA | JUMLAH
+        val col1W = if (is50) 44f else 98f
+        val col2W = if (is50) 152f else 222f
+        val col3W = if (is50) 86f else 115f
+        val col4W = usableW - col1W - col2W - col3W
 
-        val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
+        val x1 = leftX + col1W
+        val x2 = x1 + col2W
+        val x3 = x2 + col3W
+
+        // Siapkan baris tabel (minimal 10 baris)
+        val rows = mutableListOf<NotaTableRow>()
+        val cellPad = 5f
+        draft.items.forEach { item ->
+            val wrapped = wrapTextByPixel(item.productName, cellPaint, col2W - cellPad * 2f)
+                .ifEmpty { listOf("-") }
+            wrapped.forEachIndexed { idx, nameLine ->
+                if (idx == 0) {
+                    rows.add(
+                        NotaTableRow(
+                            qty = item.qty.toString(),
+                            name = nameLine,
+                            harga = formatMoney(item.priceAtSale),
+                            jumlah = formatMoney(item.subtotal)
+                        )
+                    )
+                } else {
+                    rows.add(NotaTableRow("", nameLine, "", ""))
+                }
+            }
+        }
+        while (rows.size < 10) {
+            rows.add(NotaTableRow("", "", "", ""))
+        }
+
+        val addrLines = if (draft.storeAddress.isNotBlank()) {
+            wrapTextByPixel("Alamat: ${draft.storeAddress}", infoPaint, usableW)
+        } else {
+            listOf("Alamat: -")
+        }
+        val extraLines = if (draft.extraNote.isNotBlank()) {
+            wrapTextByPixel("Ket: ${draft.extraNote}", infoPaint, usableW)
+        } else {
+            emptyList()
+        }
+
+        val storeRowH = if (is50) 36f else 42f
+        val infoRowH = if (is50) 27f else 32f
+        val tblHeaderH = if (is50) 30f else 34f
+        val tblRowH = if (is50) 32f else 36f
+        val totalRowH = if (is50) 34f else 38f
+
+        // Hitung total tinggi gambar secara presisi
+        var h = 14f // padding atas
+        h += storeRowH
+        if (draft.ownerName.isNotBlank()) h += infoRowH
+        h += infoRowH // HP
+        h += addrLines.size * infoRowH
+        if (draft.receiptTitle.isNotBlank()) h += infoRowH
+        h += 10f // garis pemisah
+        h += infoRowH * 4 // Nota No, Tgl, Penerima, Metode
+        h += 8f
+        h += tblHeaderH
+        h += rows.size * tblRowH
+        h += totalRowH + 8f // Jumlah Rp. + double line
+        if (draft.isTunai) h += infoRowH
+        h += extraLines.size * infoRowH
+        h += 12f
+        if (draft.showParaf) {
+            h += infoRowH + 54f + infoRowH
+        } else if (draft.footerText.isNotBlank()) {
+            h += infoRowH
+        }
+        h += 16f // padding bawah
+
+        val bitmap = Bitmap.createBitmap(bmpWidth, h.toInt().coerceAtLeast(120), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(AndroidColor.WHITE)
 
-        val fm = textPaint.fontMetrics
-        val baselineOffset = (rowHeight - (fm.descent - fm.ascent)) / 2f - fm.ascent
+        var y = 14f
 
-        lines.forEachIndexed { rowIndex, line ->
-            val rowTop = paddingY + rowIndex * rowHeight
-            val rowBottom = rowTop + rowHeight
-            val cy = rowTop + rowHeight / 2f
+        // --- KEPALA NOTA ---
+        drawTextFit(
+            canvas,
+            draft.storeName.ifBlank { "TOKO" }.uppercase(),
+            bmpWidth / 2f,
+            baselineCentered(y, storeRowH, storePaint),
+            usableW,
+            storePaint,
+            Paint.Align.CENTER
+        )
+        y += storeRowH
 
-            line.forEachIndexed { col, ch ->
-                val xLeft = marginX + col * charW
-                val xRight = xLeft + charW
-                val xCenter = xLeft + charW / 2f
+        if (draft.ownerName.isNotBlank()) {
+            drawTextFit(
+                canvas,
+                "Owner: ${draft.ownerName}",
+                bmpWidth / 2f,
+                baselineCentered(y, infoRowH, infoPaint),
+                usableW,
+                infoPaint,
+                Paint.Align.CENTER
+            )
+            y += infoRowH
+        }
 
-                when (ch) {
-                    '─' -> canvas.drawLine(xLeft, cy, xRight, cy, linePaint)
-                    '═' -> {
-                        canvas.drawLine(xLeft, cy - 2.5f, xRight, cy - 2.5f, linePaint)
-                        canvas.drawLine(xLeft, cy + 2.5f, xRight, cy + 2.5f, linePaint)
-                    }
-                    '│' -> canvas.drawLine(xCenter, rowTop, xCenter, rowBottom, linePaint)
-                    '┬' -> {
-                        canvas.drawLine(xLeft, cy, xRight, cy, linePaint)
-                        canvas.drawLine(xCenter, cy, xCenter, rowBottom, linePaint)
-                    }
-                    '┴' -> {
-                        canvas.drawLine(xLeft, cy, xRight, cy, linePaint)
-                        canvas.drawLine(xCenter, rowTop, xCenter, cy, linePaint)
-                    }
-                    '┼' -> {
-                        canvas.drawLine(xLeft, cy, xRight, cy, linePaint)
-                        canvas.drawLine(xCenter, rowTop, xCenter, rowBottom, linePaint)
-                    }
-                    ' ' -> Unit
-                    else -> {
-                        val paintToUse = if (rowIndex == 1) boldPaint else textPaint
-                        canvas.drawText(ch.toString(), xLeft, rowTop + baselineOffset, paintToUse)
-                    }
-                }
+        drawTextFit(
+            canvas,
+            "HP: ${draft.ownerPhone.ifBlank { "-" }}",
+            bmpWidth / 2f,
+            baselineCentered(y, infoRowH, infoPaint),
+            usableW,
+            infoPaint,
+            Paint.Align.CENTER
+        )
+        y += infoRowH
+
+        addrLines.forEach { line ->
+            drawTextFit(
+                canvas,
+                line,
+                bmpWidth / 2f,
+                baselineCentered(y, infoRowH, infoPaint),
+                usableW,
+                infoPaint,
+                Paint.Align.CENTER
+            )
+            y += infoRowH
+        }
+
+        if (draft.receiptTitle.isNotBlank()) {
+            drawTextFit(
+                canvas,
+                draft.receiptTitle,
+                bmpWidth / 2f,
+                baselineCentered(y, infoRowH, infoBoldPaint),
+                usableW,
+                infoBoldPaint,
+                Paint.Align.CENTER
+            )
+            y += infoRowH
+        }
+
+        canvas.drawLine(leftX, y + 4f, rightX, y + 4f, linePaint)
+        y += 10f
+
+        val infoPairs = listOf(
+            "NOTA NO." to draft.invoiceNumber,
+            "Tanggal" to draft.dateStr,
+            "Penerima" to draft.customerName,
+            "Metode" to draft.paymentLabel
+        )
+        val labelW = infoBoldPaint.measureText("Penerima : ")
+        infoPairs.forEach { (lbl, valStr) ->
+            val base = baselineCentered(y, infoRowH, infoPaint)
+            canvas.drawText("$lbl :", leftX, base, infoBoldPaint)
+            drawTextFit(
+                canvas,
+                valStr,
+                leftX + labelW,
+                base,
+                usableW - labelW,
+                infoPaint,
+                Paint.Align.LEFT
+            )
+            y += infoRowH
+        }
+
+        y += 8f
+
+        // --- TABEL 10 BARIS GARIS MENYAMBUNG ---
+        val tableTopY = y
+        canvas.drawLine(leftX, y, rightX, y, linePaint)
+
+        val hdrBase = baselineCentered(y, tblHeaderH, tableHeaderPaint)
+        drawTextFit(
+            canvas,
+            if (is50) "BYK" else "BANYAKNYA",
+            leftX + col1W / 2f,
+            hdrBase,
+            col1W - 4f,
+            tableHeaderPaint,
+            Paint.Align.CENTER
+        )
+        drawTextFit(
+            canvas,
+            if (is50) "NAMA BRG" else "NAMA BARANG",
+            x1 + col2W / 2f,
+            hdrBase,
+            col2W - 4f,
+            tableHeaderPaint,
+            Paint.Align.CENTER
+        )
+        drawTextFit(
+            canvas,
+            "HARGA",
+            x2 + col3W / 2f,
+            hdrBase,
+            col3W - 4f,
+            tableHeaderPaint,
+            Paint.Align.CENTER
+        )
+        drawTextFit(
+            canvas,
+            "JUMLAH",
+            x3 + col4W / 2f,
+            hdrBase,
+            col4W - 4f,
+            tableHeaderPaint,
+            Paint.Align.CENTER
+        )
+        y += tblHeaderH
+        canvas.drawLine(leftX, y, rightX, y, linePaint)
+
+        rows.forEach { row ->
+            val rBase = baselineCentered(y, tblRowH, cellPaint)
+            if (row.qty.isNotEmpty()) {
+                drawTextFit(
+                    canvas,
+                    row.qty,
+                    leftX + col1W / 2f,
+                    rBase,
+                    col1W - 4f,
+                    cellPaint,
+                    Paint.Align.CENTER
+                )
             }
+            if (row.name.isNotEmpty()) {
+                drawTextFit(
+                    canvas,
+                    row.name,
+                    x1 + cellPad,
+                    rBase,
+                    col2W - cellPad * 2f,
+                    cellPaint,
+                    Paint.Align.LEFT
+                )
+            }
+            if (row.harga.isNotEmpty()) {
+                drawTextFit(
+                    canvas,
+                    row.harga,
+                    x3 - cellPad,
+                    rBase,
+                    col3W - cellPad * 2f,
+                    cellPaint,
+                    Paint.Align.RIGHT
+                )
+            }
+            if (row.jumlah.isNotEmpty()) {
+                drawTextFit(
+                    canvas,
+                    row.jumlah,
+                    rightX - cellPad,
+                    rBase,
+                    col4W - cellPad * 2f,
+                    cellPaint,
+                    Paint.Align.RIGHT
+                )
+            }
+            y += tblRowH
+            canvas.drawLine(leftX, y, rightX, y, linePaint)
+        }
+
+        val tableBottom10Y = y
+
+        // Garis vertikal tabel (2 garis pertama berhenti di baris ke-10, garis ke-3 turun sampai Total)
+        canvas.drawLine(x1, tableTopY, x1, tableBottom10Y, linePaint)
+        canvas.drawLine(x2, tableTopY, x2, tableBottom10Y, linePaint)
+
+        // --- TOTAL DI KANAN BAWAH TABEL ---
+        val totBase = baselineCentered(y, totalRowH, totalPaint)
+        drawTextFit(
+            canvas,
+            "Jumlah Rp.",
+            x3 - 8f,
+            totBase,
+            col2W + col3W - 12f,
+            totalPaint,
+            Paint.Align.RIGHT
+        )
+        drawTextFit(
+            canvas,
+            formatMoney(draft.totalAmount),
+            rightX - cellPad,
+            totBase,
+            col4W - cellPad * 2f,
+            totalPaint,
+            Paint.Align.RIGHT
+        )
+        y += totalRowH
+        canvas.drawLine(x3, tableTopY, x3, y, linePaint)
+
+        // Garis ganda di bawah total
+        canvas.drawLine(x3, y, rightX, y, linePaint)
+        canvas.drawLine(x3, y + 4f, rightX, y + 4f, linePaint)
+        y += 10f
+
+        if (draft.isTunai) {
+            val payBase = baselineCentered(y, infoRowH, infoPaint)
+            drawTextFit(
+                canvas,
+                "Bayar: Rp ${formatMoney(draft.paidAmount)}",
+                leftX,
+                payBase,
+                usableW * 0.48f,
+                infoPaint,
+                Paint.Align.LEFT
+            )
+            drawTextFit(
+                canvas,
+                "Kembali: Rp ${formatMoney(draft.changeAmount)}",
+                rightX,
+                payBase,
+                usableW * 0.48f,
+                infoPaint,
+                Paint.Align.RIGHT
+            )
+            y += infoRowH
+        }
+
+        extraLines.forEach { line ->
+            drawTextFit(
+                canvas,
+                line,
+                leftX,
+                baselineCentered(y, infoRowH, infoPaint),
+                usableW,
+                infoPaint,
+                Paint.Align.LEFT
+            )
+            y += infoRowH
+        }
+
+        y += 10f
+
+        // --- KAKI NOTA: PARAF PENERIMA & TERIMA KASIH ---
+        if (draft.showParaf) {
+            val footBase = baselineCentered(y, infoRowH, infoPaint)
+            drawTextFit(
+                canvas,
+                draft.parafLabel.ifBlank { "Paraf Penerima:" },
+                leftX,
+                footBase,
+                usableW * 0.55f,
+                infoPaint,
+                Paint.Align.LEFT
+            )
+            if (draft.footerText.isNotBlank()) {
+                drawTextFit(
+                    canvas,
+                    draft.footerText,
+                    rightX,
+                    footBase,
+                    usableW * 0.42f,
+                    infoPaint,
+                    Paint.Align.RIGHT
+                )
+            }
+            y += infoRowH + 54f
+            canvas.drawText("(____________)", leftX, baselineCentered(y, infoRowH, infoPaint), infoPaint)
+        } else if (draft.footerText.isNotBlank()) {
+            drawTextFit(
+                canvas,
+                draft.footerText,
+                bmpWidth / 2f,
+                baselineCentered(y, infoRowH, infoPaint),
+                usableW,
+                infoPaint,
+                Paint.Align.CENTER
+            )
         }
 
         return bitmap
     }
 
     /**
-     * Mencetak Bitmap nota (garis menyambung mulus) via ESC/POS Raster Bit Image (GS v 0).
+     * Mencetak Bitmap nota (font bawaan HP + garis sambung) ke Printer Thermal Bluetooth.
      */
     @SuppressLint("MissingPermission")
-    suspend fun printReceiptBitmap(
+    suspend fun printNotaBitmap(
         context: Context,
         device: BluetoothDevice,
-        receiptText: String,
+        draft: NotaDraft,
         paperSize: ThermalPaperSize
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!hasBluetoothPermission(context)) {
@@ -355,7 +625,7 @@ object ThermalPrinterHelper {
         }
 
         return@withContext try {
-            val bitmap = renderTextToNotaBitmap(receiptText, paperSize)
+            val bitmap = renderNotaBitmap(draft, paperSize)
             val width = bitmap.width
             val height = bitmap.height
             val widthBytes = width / 8
@@ -367,17 +637,14 @@ object ThermalPrinterHelper {
 
             socket.use { connectedSocket ->
                 val out = connectedSocket.outputStream
-                // ESC @ : Reset printer
                 out.write(byteArrayOf(0x1B, 0x40))
                 out.flush()
 
-                // Cetak per potongan tinggi 128px agar buffer Bluetooth printer murah tidak meluap
                 val sliceHeightMax = 128
                 var startY = 0
                 while (startY < height) {
                     val sliceH = minOf(sliceHeightMax, height - startY)
                     val bos = ByteArrayOutputStream()
-                    // GS v 0 m=0 xL xH yL yH
                     bos.write(0x1D)
                     bos.write(0x76)
                     bos.write(0x30)
@@ -419,63 +686,70 @@ object ThermalPrinterHelper {
                     startY += sliceH
                 }
 
-                // Feed kertas & auto-cut
                 out.write(byteArrayOf(0x0A, 0x0A, 0x0A, 0x1D, 0x56, 0x42, 0x00))
                 out.flush()
             }
-            Result.success("Nota garis sambung berhasil dicetak ke ${device.name ?: device.address}")
+            Result.success("Nota berhasil dicetak ke ${device.name ?: device.address}")
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     /**
-     * Fallback mode teks biasa (mengubah simbol tabel menjadi ASCII standar).
+     * Fallback mode teks biasa (jika printer tidak mendukung cetak gambar).
      */
     @SuppressLint("MissingPermission")
-    suspend fun printReceiptText(
+    suspend fun printNotaPlainText(
         context: Context,
         device: BluetoothDevice,
-        receiptText: String
+        draft: NotaDraft,
+        paperSize: ThermalPaperSize
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!hasBluetoothPermission(context)) {
             return@withContext Result.failure(SecurityException("Izin Bluetooth belum diberikan."))
         }
 
         return@withContext try {
-            val asciiText = receiptText
-                .replace('─', '-')
-                .replace('═', '=')
-                .replace('│', '|')
-                .replace('┬', '+')
-                .replace('┴', '+')
-                .replace('┼', '+')
+            val w = paperSize.charWidth
+            val line = "-".repeat(w)
+            val text = buildString {
+                appendLine(draft.storeName.uppercase())
+                if (draft.ownerName.isNotBlank()) appendLine("Owner: ${draft.ownerName}")
+                appendLine("HP: ${draft.ownerPhone.ifBlank { "-" }}")
+                appendLine("Alamat: ${draft.storeAddress.ifBlank { "-" }}")
+                appendLine(line)
+                appendLine("NOTA NO.: ${draft.invoiceNumber}")
+                appendLine("Tanggal : ${draft.dateStr}")
+                appendLine("Penerima: ${draft.customerName}")
+                appendLine("Metode  : ${draft.paymentLabel}")
+                appendLine(line)
+                draft.items.forEach { item ->
+                    appendLine(item.productName.take(w))
+                    appendLine(" ${item.qty} x ${formatMoney(item.priceAtSale)} = ${formatMoney(item.subtotal)}")
+                }
+                appendLine(line)
+                appendLine("Jumlah Rp. ${formatMoney(draft.totalAmount)}")
+                if (draft.isTunai) {
+                    appendLine("Bayar: Rp ${formatMoney(draft.paidAmount)} | Kembali: Rp ${formatMoney(draft.changeAmount)}")
+                }
+                if (draft.extraNote.isNotBlank()) appendLine("Ket: ${draft.extraNote}")
+                appendLine(line)
+                if (draft.showParaf) {
+                    appendLine(draft.parafLabel)
+                    appendLine("")
+                    appendLine("(____________)")
+                }
+                if (draft.footerText.isNotBlank()) appendLine(draft.footerText)
+            }
 
             val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
             socket.connect()
-
             socket.use { connectedSocket ->
                 val out = connectedSocket.outputStream
                 val bos = ByteArrayOutputStream()
-                fun writeCmd(vararg b: Int) = b.forEach { bos.write(it) }
-                fun writeLine(text: String) = bos.write((text + "\n").toByteArray(Charsets.US_ASCII))
-
-                writeCmd(0x1B, 0x40)
-                writeCmd(0x1B, 0x61, 0x00)
-                asciiText.lines().forEachIndexed { index, line ->
-                    if (index == 1) {
-                        writeCmd(0x1B, 0x45, 0x01)
-                        writeLine(line)
-                        writeCmd(0x1B, 0x45, 0x00)
-                    } else {
-                        writeLine(line)
-                    }
-                }
-                writeLine("")
-                writeLine("")
-                writeLine("")
-                writeCmd(0x1D, 0x56, 0x42, 0x00)
-
+                bos.write(byteArrayOf(0x1B, 0x40, 0x1B, 0x61, 0x00))
+                bos.write(text.toByteArray(Charsets.US_ASCII))
+                bos.write(byteArrayOf(0x0A, 0x0A, 0x0A, 0x1D, 0x56, 0x42, 0x00))
                 out.write(bos.toByteArray())
                 out.flush()
             }
