@@ -1,0 +1,25 @@
+name: Buat Kunci Tetap (Jalankan 1x Saja)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Buat Keystore Tetap
+        run: |
+          keytool -genkeypair -v \
+            -keystore kasir.jks \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias kasirkey \
+            -storepass kasiroffline123 \
+            -keypass kasiroffline123 \
+            -dname "CN=KasirOffline, O=Toko, C=ID"
+          base64 -w 0 kasir.jks > kunci-keystore.txt
+
+      - name: Upload File Kunci (Teks)
+        uses: actions/upload-artifact@v7
+        with:
+          path: kunci-keystore.txt
+          archive: false
