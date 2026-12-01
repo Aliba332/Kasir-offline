@@ -20,8 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -936,7 +934,7 @@ fun HistoryTab(
 }
 
 // ==========================================
-// DIALOG PREVIEW GAMBAR GARIS SAMBUNG, EDIT & CETAK NOTA
+// DIALOG PREVIEW FONT BAWAAN HP, EDIT ISI NOTA & CETAK
 // ==========================================
 @SuppressLint("MissingPermission")
 @Composable
@@ -954,14 +952,12 @@ fun PrintReceiptDialog(
 
     var isEditMode by remember { mutableStateOf(false) }
     var useSolidGraphic by remember { mutableStateOf(true) }
-    var editableReceipt by remember(txWithItems, paperSize, storeSettings) {
-        mutableStateOf(
-            ThermalPrinterHelper.buildReceiptPreview(txWithItems, storeSettings, paperSize)
-        )
+    var notaDraft by remember(txWithItems, storeSettings) {
+        mutableStateOf(ThermalPrinterHelper.createNotaDraft(txWithItems, storeSettings))
     }
 
-    val previewBitmap = remember(editableReceipt, paperSize) {
-        ThermalPrinterHelper.renderTextToNotaBitmap(editableReceipt, paperSize)
+    val previewBitmap = remember(notaDraft, paperSize) {
+        ThermalPrinterHelper.renderNotaBitmap(notaDraft, paperSize)
     }
 
     AlertDialog(
@@ -1039,10 +1035,9 @@ fun PrintReceiptDialog(
                         if (isEditMode) {
                             TextButton(
                                 onClick = {
-                                    editableReceipt = ThermalPrinterHelper.buildReceiptPreview(
+                                    notaDraft = ThermalPrinterHelper.createNotaDraft(
                                         txWithItems,
-                                        storeSettings,
-                                        paperSize
+                                        storeSettings
                                     )
                                 }
                             ) {
@@ -1054,24 +1049,62 @@ fun PrintReceiptDialog(
                         TextButton(onClick = { isEditMode = !isEditMode }) {
                             Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isEditMode) "Lihat Preview" else "Edit Teks", fontSize = 12.sp)
+                            Text(if (isEditMode) "Lihat Preview" else "Edit Isi Nota", fontSize = 12.sp)
                         }
                     }
                 }
 
                 if (isEditMode) {
-                    OutlinedTextField(
-                        value = editableReceipt,
-                        onValueChange = { editableReceipt = it },
-                        textStyle = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = if (paperSize == ThermalPaperSize.MM_50) 11.sp else 9.sp,
-                            lineHeight = 14.sp
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 220.dp, max = 340.dp)
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = notaDraft.storeName,
+                            onValueChange = { notaDraft = notaDraft.copy(storeName = it) },
+                            label = { Text("Nama Toko") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notaDraft.ownerPhone,
+                            onValueChange = { notaDraft = notaDraft.copy(ownerPhone = it) },
+                            label = { Text("No. HP Toko / Owner") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notaDraft.storeAddress,
+                            onValueChange = { notaDraft = notaDraft.copy(storeAddress = it) },
+                            label = { Text("Alamat Toko") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notaDraft.customerName,
+                            onValueChange = { notaDraft = notaDraft.copy(customerName = it) },
+                            label = { Text("Penerima") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notaDraft.extraNote,
+                            onValueChange = { notaDraft = notaDraft.copy(extraNote = it) },
+                            label = { Text("Catatan Tambahan di Nota") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notaDraft.parafLabel,
+                            onValueChange = { notaDraft = notaDraft.copy(parafLabel = it) },
+                            label = { Text("Teks Paraf") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notaDraft.footerText,
+                            onValueChange = { notaDraft = notaDraft.copy(footerText = it) },
+                            label = { Text("Teks Penutup") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 } else {
                     Box(
                         modifier = Modifier
@@ -1082,7 +1115,7 @@ fun PrintReceiptDialog(
                     ) {
                         Image(
                             bitmap = previewBitmap.asImageBitmap(),
-                            contentDescription = "Preview Nota Garis Sambung",
+                            contentDescription = "Preview Nota",
                             contentScale = ContentScale.FillWidth,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1093,7 +1126,7 @@ fun PrintReceiptDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    viewModel.printReceipt(editableReceipt, useSolidGraphic) { success, msg ->
+                    viewModel.printNota(notaDraft, useSolidGraphic) { success, msg ->
                         onMessage(msg)
                         if (success) onDismiss()
                     }
