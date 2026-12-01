@@ -4,6 +4,8 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val runNum = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.example.kasiroffline"
     compileSdk = 36
@@ -12,11 +14,29 @@ android {
         applicationId = "com.example.kasiroffline"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = runNum
+        versionName = "1.0.$runNum"
+    }
+
+    signingConfigs {
+        val ksFile = file("kasir.jks")
+        if (ksFile.exists()) {
+            create("fixedKey") {
+                storeFile = ksFile
+                storePassword = "kasiroffline123"
+                keyAlias = "kasirkey"
+                keyPassword = "kasiroffline123"
+            }
+        }
     }
 
     buildTypes {
+        getByName("debug") {
+            val ksFile = file("kasir.jks")
+            if (ksFile.exists()) {
+                signingConfig = signingConfigs.getByName("fixedKey")
+            }
+        }
         release {
             isMinifyEnabled = false
         }
