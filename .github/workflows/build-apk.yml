@@ -24,6 +24,17 @@ jobs:
         with:
           gradle-version: '9.1.0'
 
+      - name: Siapkan Kunci Tetap (Dari GitHub Secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > app/kasir.jks
+            echo "Berhasil memuat kunci tetap!"
+          else
+            echo "Peringatan: KEYSTORE_BASE64 belum diisi di Secrets."
+          fi
+
       - name: Terima Lisensi Android SDK
         run: |
           if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
