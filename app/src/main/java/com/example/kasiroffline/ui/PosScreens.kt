@@ -1,37 +1,17 @@
 package com.example.kasiroffline.ui
 
-import android.annotation.SuppressLint
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.kasiroffline.data.*
-import com.example.kasiroffline.printer.StoreSettings
-import com.example.kasiroffline.printer.ThermalPaperSize
+import com.example.kasiroffline.data.TransactionWithItems
 import com.example.kasiroffline.printer.ThermalPrinterHelper
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 fun rupiah(amount: Long): String = "Rp ${ThermalPrinterHelper.formatMoney(amount)}"
 
@@ -152,51 +132,3 @@ fun PosMainApp(
         )
     }
 }
-
-// ==========================================
-// DIALOG PENGATURAN TOKO, OWNER & NOTA
-// ==========================================
-@Composable
-fun StoreSettingsDialog(
-    viewModel: PosViewModel,
-    onDismiss: () -> Unit,
-    onSaved: () -> Unit
-) {
-    val current by viewModel.storeSettings.collectAsState()
-
-    var storeName by remember { mutableStateOf(current.storeName) }
-    var ownerName by remember { mutableStateOf(current.ownerName) }
-    var ownerPhone by remember { mutableStateOf(current.ownerPhone) }
-    var storeAddress by remember { mutableStateOf(current.storeAddress) }
-    var receiptTitle by remember { mutableStateOf(current.receiptTitle) }
-    var showParaf by remember { mutableStateOf(current.showParaf) }
-    var parafLabel by remember { mutableStateOf(current.parafLabel) }
-    var footerText by remember { mutableStateOf(current.footerText) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Pengaturan Toko & Nota") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = storeName,
-                    onValueChange = { storeName = it },
-                    label = { Text("Nama Toko") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = ownerName,
-                    onValueChange = { ownerName = it },
-                    label = { Text("Nama Owner (Opsional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = ownerPhone,
-                    onValueChange = { ownerPhone = it },
-                    label = { Text("No. HP Owner / Toko") },
-                    keyboardOptions
