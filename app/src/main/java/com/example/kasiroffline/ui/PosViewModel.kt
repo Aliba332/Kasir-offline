@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kasiroffline.data.*
+import com.example.kasiroffline.printer.NotaDraft
 import com.example.kasiroffline.printer.StoreSettings
 import com.example.kasiroffline.printer.ThermalPaperSize
 import com.example.kasiroffline.printer.ThermalPrinterHelper
@@ -258,8 +259,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         _selectedPrinter.value = device
     }
 
-    fun printReceipt(
-        receiptText: String,
+    fun printNota(
+        draft: NotaDraft,
         useSolidLineGraphic: Boolean,
         onResult: (Boolean, String) -> Unit
     ) {
@@ -270,17 +271,18 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val res = if (useSolidLineGraphic) {
-                ThermalPrinterHelper.printReceiptBitmap(
+                ThermalPrinterHelper.printNotaBitmap(
                     context = getApplication(),
                     device = printer,
-                    receiptText = receiptText,
+                    draft = draft,
                     paperSize = _paperSize.value
                 )
             } else {
-                ThermalPrinterHelper.printReceiptText(
+                ThermalPrinterHelper.printNotaPlainText(
                     context = getApplication(),
                     device = printer,
-                    receiptText = receiptText
+                    draft = draft,
+                    paperSize = _paperSize.value
                 )
             }
             res.onSuccess { msg -> onResult(true, msg) }
