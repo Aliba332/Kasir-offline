@@ -24,6 +24,138 @@ jobs:
         with:
           gradle-version: '9.1.0'
 
+      - name: Siapkan Icon Aplikasi Zales
+        run: |
+          python3 -m pip install --quiet pillow numpy
+          python3 - << 'EOF'
+          import os
+          import numpy as np
+          from PIL import Image, ImageDraw, ImageFilter
+
+          img_path = None
+          for folder in [".", "app"]:
+              for fn in sorted(os.listdir(folder)):
+                  if fn.lower().endswith((".jpg", ".jpeg", ".png")) and not fn.startswith("ic_launcher"):
+                      img_path = os.path.join(folder, fn)
+                      break
+              if img_path:
+                  break
+
+          res_dir = "app/src/main/res"
+          anydpi_dir = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi_dir, exist_ok=True)
+
+          if img_path:
+              print(f"Memproses icon dari: {img_path}")
+              im = Image.open(img_path).convert("RGBA")
+              arr = np.array(im)
+              r, b = arr[:, :, 0].astype(int), arr[:, :, 2].astype(int)
+              blue_mask = (b - r) > 25
+              ys, xs = np.where(blue_mask)
+
+              if len(xs) > 100:
+                  x0, x1 = int(xs.min()), int(xs.max())
+                  y0, y1 = int(ys.min()), int(ys.max())
+                  bw, bh = x1 - x0, y1 - y0
+                  inset_x, inset_y = int(bw * 0.03), int(bh * 0.03)
+                  cropped = im.crop((x0 + inset_x, y0 + inset_y, x1 - inset_x, y1 - inset_y))
+              else:
+                  cropped = im
+
+              cw, ch = cropped.size
+              carr = np.array(cropped)
+              YY, XX = np.mgrid[0:ch, 0:cw]
+              cr, cb = carr[:, :, 0].astype(int), carr[:, :, 2].astype(int)
+              in_band = (
+                  ((XX > cw * 0.16) & (XX < cw * 0.84) & ((YY < ch * 0.08) | (YY > ch * 0.90))) |
+                  ((YY > ch * 0.16) & (YY < ch * 0.84) & ((XX < cw * 0.08) | (XX > cw * 0.90)))
+              )
+              sample_mask = in_band & ((cb - cr) > 25) & (cr < 115)
+              sy, sx = np.where(sample_mask)
+
+              target_size = int(432 * 0.68)
+              offset = (432 - target_size) // 2
+
+              if len(sx) > 50:
+                  A = np.column_stack([sx / cw, sy / ch, np.ones_like(sx)])
+                  coeffs = [np.linalg.lstsq(A, carr[sy, sx, c], rcond=None)[0] for c in range(3)]
+                  gy, gx = np.mgrid[0:432, 0:432]
+                  nx = (gx - offset) / float(target_size)
+                  ny = (gy - offset) / float(target_size)
+                  bg_arr = np.zeros((432, 432, 4), dtype=np.uint8)
+                  for c in range(3):
+                      plane = coeffs[c][0] * nx + coeffs[c][1] * ny + coeffs[c][2]
+                      bg_arr[:, :, c] = np.clip(plane, 0, 255).astype(np.uint8)
+                  bg_arr[:, :, 3] = 255
+                  bg_img = Image.fromarray(bg_arr, "RGBA")
+              else:
+                  bg_img = Image.new("RGBA", (432, 432), (62, 104, 135, 255))
+
+              mask = Image.new("L", (cw, ch), 0)
+              rad = int(cw * 0.14)
+              pad_m = int(cw * 0.02)
+              ImageDraw.Draw(mask).rounded_rectangle(
+                  [(pad_m, pad_m), (cw - 1 - pad_m, ch - 1 - pad_m)],
+                  radius=rad,
+                  fill=255
+              )
+              soft_mask = mask.filter(ImageFilter.GaussianBlur(radius=6))
+              art_resized = cropped.resize((target_size, target_size), Image.Resampling.LANCZOS)
+              mask_resized = soft_mask.resize((target_size, target_size), Image.Resampling.LANCZOS)
+
+              fg_img = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+              fg_img.paste(art_resized, (offset, offset), mask_resized)
+              full_square = Image.alpha_composite(bg_img, fg_img)
+          else:
+              print("Gambar belum diupload, memakai icon cadangan biru.")
+              bg_img = Image.new("RGBA", (432, 432), (62, 104, 135, 255))
+              fg_img = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+              full_square = bg_img.copy()
+
+          xxxhdpi = os.path.join(res_dir, "mipmap-xxxhdpi")
+          os.makedirs(xxxhdpi, exist_ok=True)
+          bg_img.save(os.path.join(xxxhdpi, "ic_launcher_background.png"))
+          fg_img.save(os.path.join(xxxhdpi, "ic_launcher_foreground.png"))
+
+          adaptive_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '    <background android:drawable="@mipmap/ic_launcher_background"/>\n'
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+              '</adaptive-icon>\n'
+          )
+          for xml_name in ["ic_launcher.xml", "ic_launcher_round.xml"]:
+              with open(os.path.join(anydpi_dir, xml_name), "w") as f:
+                  f.write(adaptive_xml)
+
+          leg_pad = int(432 * 0.09)
+          legacy_base = full_square.crop((leg_pad, leg_pad, 432 - leg_pad, 432 - leg_pad))
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder_name, px in sizes.items():
+              out_dir = os.path.join(res_dir, folder_name)
+              os.makedirs(out_dir, exist_ok=True)
+
+              sq = legacy_base.resize((px, px), Image.Resampling.LANCZOS)
+              sq_mask = Image.new("L", (px, px), 0)
+              ImageDraw.Draw(sq_mask).rounded_rectangle([(0, 0), (px - 1, px - 1)], radius=int(px * 0.2), fill=255)
+              sq_out = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+              sq_out.paste(sq, (0, 0), sq_mask)
+              sq_out.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              rd_mask = Image.new("L", (px, px), 0)
+              ImageDraw.Draw(rd_mask).ellipse([(0, 0), (px - 1, px - 1)], fill=255)
+              rd_out = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+              rd_out.paste(sq, (0, 0), rd_mask)
+              rd_out.save(os.path.join(out_dir, "ic_launcher_round.png"))
+          EOF
+
       - name: Siapkan Kunci Tetap (Dari GitHub Secrets)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
