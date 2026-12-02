@@ -12,6 +12,8 @@ import com.example.kasiroffline.printer.ThermalPaperSize
 import com.example.kasiroffline.printer.ThermalPrinterHelper
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -28,7 +30,47 @@ enum class PaymentMethod { TUNAI, BAYAR_SEBAGIAN, BAYAR_NANTI }
 class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).appDao()
     private val prefs = application.getSharedPreferences("kasir_store_settings", Context.MODE_PRIVATE)
+    private val activationPrefs = application.getSharedPreferences("zales_activation_prefs", Context.MODE_PRIVATE)
 
+    // --- KUNCI AKTIVASI OFFLINE ---
+    private val _isActivated = MutableStateFlow(activationPrefs.getBoolean("app_activated", false))
+    val isActivated: StateFlow<Boolean> = _isActivated.asStateFlow()
+
+    private val _deviceCode = MutableStateFlow(getOrCreateDeviceCode())
+    val deviceCode: StateFlow<String> = _deviceCode.asStateFlow()
+
+    private fun getOrCreateDeviceCode(): String {
+        val saved = activationPrefs.getString("device_code", null)
+        if (!saved.isNullOrBlank() && saved.length == 8) return saved
+        val chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        val rng = SecureRandom()
+        val generated = (1..8).map { chars[rng.nextInt(chars.length)] }.joinToString("")
+        activationPrefs.edit().putString("device_code", generated).apply()
+        return generated
+    }
+
+    fun tryActivate(inputCode: String): Boolean {
+        val cleanInput = inputCode.trim().uppercase()
+        val expected = computeActivationKey(_deviceCode.value)
+        return if (cleanInput == expected) {
+            activationPrefs.edit().putBoolean("app_activated", true).apply()
+            _isActivated.value = true
+            true
+        } else {
+            false
+        }
+    }
+
+    private fun computeActivationKey(deviceCode: String): String {
+        val raw = "$deviceCode-RAHASIA_SUPER_AMAN_2026"
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        val hex = bytes.joinToString("") { "%02X".format(it) }
+        val first8 = hex.substring(0, 8)
+        return "${first8.substring(0, 4)}-${first8.substring(4, 8)}"
+    }
+
+    // --- DATA TOKO & TRANSAKSI ---
     private val _storeSettings = MutableStateFlow(loadSettings())
     val storeSettings: StateFlow<StoreSettings> = _storeSettings.asStateFlow()
 
