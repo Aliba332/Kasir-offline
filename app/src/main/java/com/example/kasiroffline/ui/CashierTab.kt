@@ -29,6 +29,7 @@ fun CashierTab(
 ) {
     val products by viewModel.products.collectAsState()
     val customers by viewModel.customers.collectAsState()
+    val transactions by viewModel.transactions.collectAsState()
     val cart by viewModel.cart.collectAsState()
     val cartTotal by viewModel.cartTotal.collectAsState()
 
@@ -41,12 +42,14 @@ fun CashierTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        SalesSummaryCard(transactions = transactions)
+
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             placeholder = { Text("Cari barang...") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             singleLine = true
