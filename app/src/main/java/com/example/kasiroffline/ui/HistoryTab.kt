@@ -40,8 +40,10 @@ fun HistoryTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        SalesSummaryCard(transactions = transactions)
+
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
