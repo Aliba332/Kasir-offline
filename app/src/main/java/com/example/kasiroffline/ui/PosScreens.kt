@@ -100,6 +100,13 @@ fun PosMainApp(
     viewModel: PosViewModel,
     onRequestBluetoothPermission: () -> Unit
 ) {
+    val isActivated by viewModel.isActivated.collectAsState()
+
+    if (!isActivated) {
+        ActivationScreen(viewModel = viewModel)
+        return
+    }
+
     var selectedTab by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
