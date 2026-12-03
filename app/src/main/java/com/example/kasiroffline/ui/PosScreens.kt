@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kasiroffline.data.TransactionWithItems
+import com.example.kasiroffline.printer.NotaDraft
 import com.example.kasiroffline.printer.ThermalPrinterHelper
 import kotlinx.coroutines.launch
 
@@ -48,10 +49,7 @@ fun SalesSummaryCard(transactions: List<TransactionWithItems>) {
                 .padding(vertical = 10.dp, horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Total Penjualan", fontSize = 11.sp, color = Color.Gray, maxLines = 1)
                 Text(
                     rupiah(totalPenjualan),
@@ -62,10 +60,7 @@ fun SalesSummaryCard(transactions: List<TransactionWithItems>) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Total Piutang", fontSize = 11.sp, color = Color.Gray, maxLines = 1)
                 Text(
                     rupiah(totalPiutang),
@@ -76,10 +71,7 @@ fun SalesSummaryCard(transactions: List<TransactionWithItems>) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Total Bayar Lunas", fontSize = 11.sp, color = Color.Gray, maxLines = 1)
                 Text(
                     rupiah(totalBayarLunas),
@@ -110,8 +102,9 @@ fun PosMainApp(
     var selectedTab by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val storeSettings by viewModel.storeSettings.collectAsState()
 
-    var receiptToPrint by remember { mutableStateOf<TransactionWithItems?>(null) }
+    var notaToPrint by remember { mutableStateOf<NotaDraft?>(null) }
     var showStoreSettings by remember { mutableStateOf(false) }
 
     val showToast: (String) -> Unit = { msg ->
@@ -126,8 +119,9 @@ fun PosMainApp(
                     Text(
                         text = when (selectedTab) {
                             0 -> "Penjualan"
-                            1 -> "Stok Barang"
-                            2 -> "Data Pelanggan"
+                            1 -> "Pembelian"
+                            2 -> "Pemasok"
+                            3 -> "Pelanggan"
                             else -> "Riwayat & Cetak"
                         },
                         fontWeight = FontWeight.Bold
@@ -149,25 +143,31 @@ fun PosMainApp(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.PointOfSale, null) },
-                    label = { Text("Penjualan") }
+                    label = { Text("Penjualan", fontSize = 10.sp, maxLines = 1, softWrap = false) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Inventory2, null) },
-                    label = { Text("Stok") }
+                    icon = { Icon(Icons.Default.ShoppingCart, null) },
+                    label = { Text("Pembelian", fontSize = 10.sp, maxLines = 1, softWrap = false) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.People, null) },
-                    label = { Text("Pelanggan") }
+                    icon = { Icon(Icons.Default.Store, null) },
+                    label = { Text("Pemasok", fontSize = 10.sp, maxLines = 1, softWrap = false) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.People, null) },
+                    label = { Text("Pelanggan", fontSize = 10.sp, maxLines = 1, softWrap = false) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.ReceiptLong, null) },
-                    label = { Text("Riwayat") }
+                    label = { Text("Riwayat", fontSize = 10.sp, maxLines = 1, softWrap = false) }
                 )
             }
         }
@@ -177,16 +177,29 @@ fun PosMainApp(
                 0 -> CashierTab(
                     viewModel = viewModel,
                     onMessage = showToast,
-                    onCheckoutSuccess = { savedTx -> receiptToPrint = savedTx }
+                    onCheckoutSuccess = { savedTx ->
+                        onRequestBluetoothPermission()
+                        viewModel.refreshPrinters()
+                        notaToPrint = ThermalPrinterHelper.createNotaDraft(savedTx, storeSettings)
+                    }
                 )
-                1 -> StockTab(viewModel = viewModel)
-                2 -> CustomerTab(viewModel = viewModel)
-                3 -> HistoryTab(
+                1 -> StockTab(
+                    viewModel = viewModel,
+                    onMessage = showToast,
+                    onOpenPrintPurchase = { savedPurchase ->
+                        onRequestBluetoothPermission()
+                        viewModel.refreshPrinters()
+                        notaToPrint = ThermalPrinterHelper.createPurchaseNotaDraft(savedPurchase, storeSettings)
+                    }
+                )
+                2 -> SupplierTab(viewModel = viewModel)
+                3 -> CustomerTab(viewModel = viewModel)
+                4 -> HistoryTab(
                     viewModel = viewModel,
                     onOpenPrintDialog = { tx ->
                         onRequestBluetoothPermission()
                         viewModel.refreshPrinters()
-                        receiptToPrint = tx
+                        notaToPrint = ThermalPrinterHelper.createNotaDraft(tx, storeSettings)
                     },
                     onMessage = showToast
                 )
@@ -205,15 +218,15 @@ fun PosMainApp(
         )
     }
 
-    receiptToPrint?.let { tx ->
+    notaToPrint?.let { draft ->
         PrintReceiptDialog(
-            txWithItems = tx,
+            initialDraft = draft,
             viewModel = viewModel,
             onRequestPermission = {
                 onRequestBluetoothPermission()
                 viewModel.refreshPrinters()
             },
-            onDismiss = { receiptToPrint = null },
+            onDismiss = { notaToPrint = null },
             onMessage = showToast
         )
     }
