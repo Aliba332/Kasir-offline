@@ -33,8 +33,8 @@ data class TransactionEntity(
     val totalAmount: Long,
     val paidAmount: Long,
     val changeAmount: Long,
-    val paymentMethod: String, // "TUNAI" atau "BAYAR_NANTI"
-    val status: String,        // "LUNAS" atau "BELUM_LUNAS"
+    val paymentMethod: String,
+    val status: String,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -62,9 +62,56 @@ data class TransactionItemEntity(
 
 data class TransactionWithItems(
     @Embedded val transaction: TransactionEntity,
-    @Relation(
-        parentColumn = "id",
-        entityColumn = "transactionId"
-    )
+    @Relation(parentColumn = "id", entityColumn = "transactionId")
     val items: List<TransactionItemEntity>
+)
+
+@Entity(tableName = "suppliers")
+data class SupplierEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String = "",
+    val notes: String = ""
+)
+
+@Entity(tableName = "purchases")
+data class PurchaseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val invoiceNumber: String,
+    val supplierId: Long?,
+    val supplierName: String,
+    val totalAmount: Long,
+    val paidAmount: Long,
+    val changeAmount: Long,
+    val paymentMethod: String,
+    val status: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "purchase_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = PurchaseEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["purchaseId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("purchaseId")]
+)
+data class PurchaseItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val purchaseId: Long = 0,
+    val productId: Long,
+    val productName: String,
+    val qty: Int,
+    val priceAtPurchase: Long,
+    val subtotal: Long
+)
+
+data class PurchaseWithItems(
+    @Embedded val purchase: PurchaseEntity,
+    @Relation(parentColumn = "id", entityColumn = "purchaseId")
+    val items: List<PurchaseItemEntity>
 )
