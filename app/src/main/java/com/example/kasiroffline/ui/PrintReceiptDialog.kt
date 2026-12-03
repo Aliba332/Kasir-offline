@@ -22,14 +22,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.kasiroffline.data.TransactionWithItems
+import com.example.kasiroffline.printer.NotaDraft
 import com.example.kasiroffline.printer.ThermalPaperSize
 import com.example.kasiroffline.printer.ThermalPrinterHelper
 
 @SuppressLint("MissingPermission")
 @Composable
 fun PrintReceiptDialog(
-    txWithItems: TransactionWithItems,
+    initialDraft: NotaDraft,
     viewModel: PosViewModel,
     onRequestPermission: () -> Unit,
     onDismiss: () -> Unit,
@@ -38,13 +38,10 @@ fun PrintReceiptDialog(
     val paperSize by viewModel.paperSize.collectAsState()
     val printers by viewModel.pairedPrinters.collectAsState()
     val selectedPrinter by viewModel.selectedPrinter.collectAsState()
-    val storeSettings by viewModel.storeSettings.collectAsState()
 
     var isEditMode by remember { mutableStateOf(false) }
     var useSolidGraphic by remember { mutableStateOf(true) }
-    var notaDraft by remember(txWithItems, storeSettings) {
-        mutableStateOf(ThermalPrinterHelper.createNotaDraft(txWithItems, storeSettings))
-    }
+    var notaDraft by remember(initialDraft) { mutableStateOf(initialDraft) }
 
     val previewBitmap = remember(notaDraft, paperSize) {
         ThermalPrinterHelper.renderNotaBitmap(notaDraft, paperSize)
@@ -123,14 +120,7 @@ fun PrintReceiptDialog(
                     Text("Preview Nota:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Row {
                         if (isEditMode) {
-                            TextButton(
-                                onClick = {
-                                    notaDraft = ThermalPrinterHelper.createNotaDraft(
-                                        txWithItems,
-                                        storeSettings
-                                    )
-                                }
-                            ) {
+                            TextButton(onClick = { notaDraft = initialDraft }) {
                                 Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Reset", fontSize = 12.sp)
@@ -170,7 +160,7 @@ fun PrintReceiptDialog(
                         OutlinedTextField(
                             value = notaDraft.customerName,
                             onValueChange = { notaDraft = notaDraft.copy(customerName = it) },
-                            label = { Text("Penerima") },
+                            label = { Text(notaDraft.partyLabel) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
