@@ -396,14 +396,16 @@ fun StockTab(
         ProductFormDialog(
             initial = editingProduct,
             onDismiss = { showProductForm = false },
-            onSave = { name, buyPrice, stock, unit ->
-                viewModel.saveProduct(
+            onSave = { name, buyPrice, stock, unit, recordAsPurchase ->
+                viewModel.saveProductAndMaybeBuy(
                     id = editingProduct?.id,
                     name = name,
                     buyPrice = buyPrice,
                     stock = stock,
                     unit = unit,
-                    existingSellPrice = editingProduct?.price
+                    existingSellPrice = editingProduct?.price,
+                    recordAsPurchase = recordAsPurchase,
+                    onReadyForPurchaseCheckout = { showPurchaseCheckout = true }
                 )
                 showProductForm = false
             }
@@ -707,7 +709,7 @@ fun PurchaseCheckoutDialog(
 fun ProductFormDialog(
     initial: ProductEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, Long, Int, String) -> Unit
+    onSave: (String, Long, Int, String, Boolean) -> Unit
 ) {
     val initialBuy = if (initial != null) {
         if (initial.buyPrice > 0L) initial.buyPrice else initial.price
@@ -717,6 +719,7 @@ fun ProductFormDialog(
     var buyPrice by remember { mutableStateOf(initialBuy?.toString() ?: "") }
     var stock by remember { mutableStateOf(initial?.stock?.toString() ?: "0") }
     var unit by remember { mutableStateOf(initial?.unit ?: "pcs") }
+    var recordAsPurchase by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -734,18 +737,29 @@ fun ProductFormDialog(
                 OutlinedTextField(
                     value = stock,
                     onValueChange = { stock = it.filter { c -> c.isDigit() } },
-                    label = { Text("Stok Saat Ini") },
+                    label = { Text("Jumlah / Stok Saat Ini") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
                 )
                 OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Satuan (pcs/kg/dus)") }, singleLine = true)
+                if (initial == null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { recordAsPurchase = !recordAsPurchase }
+                    ) {
+                        Checkbox(checked = recordAsPurchase, onCheckedChange = { recordAsPurchase = it })
+                        Text("Catat ke Pembelian & Cetak Nota", fontSize = 13.sp)
+                    }
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
                 val p = buyPrice.toLongOrNull() ?: 0L
                 val s = stock.toIntOrNull() ?: 0
-                if (name.isNotBlank()) onSave(name, p, s, unit)
+                if (name.isNotBlank()) onSave(name, p, s, unit, recordAsPurchase)
             }) { Text("Simpan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
