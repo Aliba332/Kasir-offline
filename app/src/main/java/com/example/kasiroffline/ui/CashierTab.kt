@@ -1,10 +1,13 @@
 package com.example.kasiroffline.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -14,8 +17,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kasiroffline.data.CustomerEntity
@@ -57,7 +62,7 @@ fun CashierTab(
 
         if (filteredProducts.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Belum ada barang. Tambahkan di tab Stok.", color = Color.Gray)
+                Text("Belum ada barang. Tambahkan di tab Pembelian.", color = Color.Gray)
             }
         } else {
             LazyColumn(
@@ -67,6 +72,10 @@ fun CashierTab(
             ) {
                 items(filteredProducts, key = { it.id }) { product ->
                     val inCartQty = cart.find { it.product.id == product.id }?.qty ?: 0
+                    var qtyText by remember(product.id, inCartQty) {
+                        mutableStateOf(if (inCartQty > 0) inCartQty.toString() else "")
+                    }
+
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
@@ -86,13 +95,44 @@ fun CashierTab(
 
                             if (inCartQty > 0) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { viewModel.decrementCart(product.id) }) {
+                                    IconButton(
+                                        onClick = { viewModel.decrementCart(product.id) },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
                                         Icon(Icons.Default.RemoveCircleOutline, "Kurang")
                                     }
-                                    Text("$inCartQty", fontWeight = FontWeight.Bold)
-                                    IconButton(onClick = {
-                                        viewModel.addToCart(product)?.let(onMessage)
-                                    }) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        BasicTextField(
+                                            value = qtyText,
+                                            onValueChange = { raw ->
+                                                val digits = raw.filter { it.isDigit() }
+                                                qtyText = digits
+                                                val num = digits.toIntOrNull()
+                                                if (num != null && num > 0) {
+                                                    viewModel.setCartQuantity(product, num)?.let(onMessage)
+                                                }
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            textStyle = TextStyle(
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.addToCart(product)?.let(onMessage) },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
                                         Icon(Icons.Default.AddCircleOutline, "Tambah")
                                     }
                                 }
@@ -186,7 +226,7 @@ fun CheckoutDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pembayaran") },
+        title = { Text("Pembayaran Penjualan") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -289,34 +329,52 @@ fun CheckoutDialog(
     )
 
     if (showCustomerPicker) {
+        var custSearch by remember { mutableStateOf("") }
+        val filteredCust = remember(customers, custSearch) {
+            if (custSearch.isBlank()) customers
+            else customers.filter { it.name.contains(custSearch, ignoreCase = true) }
+        }
+
         AlertDialog(
             onDismissRequest = { showCustomerPicker = false },
             title = { Text("Pilih Pelanggan / Penerima") },
             text = {
-                if (customers.isEmpty()) {
-                    Text("Belum ada data pelanggan. Tambahkan di tab Pelanggan terlebih dahulu.")
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-                        if (selectedMethod == PaymentMethod.TUNAI) {
-                            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = custSearch,
+                        onValueChange = { custSearch = it },
+                        placeholder = { Text("Cari nama pelanggan...") },
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (customers.isEmpty()) {
+                        Text("Belum ada data pelanggan. Tambahkan di tab Pelanggan terlebih dahulu.")
+                    } else if (filteredCust.isEmpty()) {
+                        Text("Pelanggan tidak ditemukan.", color = Color.Gray)
+                    } else {
+                        LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
+                            if (selectedMethod == PaymentMethod.TUNAI && custSearch.isBlank()) {
+                                item {
+                                    ListItem(
+                                        headlineContent = { Text("Pelanggan Umum") },
+                                        modifier = Modifier.clickable {
+                                            selectedCustomer = null
+                                            showCustomerPicker = false
+                                        }
+                                    )
+                                }
+                            }
+                            items(filteredCust) { cust ->
                                 ListItem(
-                                    headlineContent = { Text("Pelanggan Umum") },
+                                    headlineContent = { Text(cust.name) },
+                                    supportingContent = { if (cust.phone.isNotBlank()) Text(cust.phone) },
                                     modifier = Modifier.clickable {
-                                        selectedCustomer = null
+                                        selectedCustomer = cust
                                         showCustomerPicker = false
                                     }
                                 )
                             }
-                        }
-                        items(customers) { cust ->
-                            ListItem(
-                                headlineContent = { Text(cust.name) },
-                                supportingContent = { if (cust.phone.isNotBlank()) Text(cust.phone) },
-                                modifier = Modifier.clickable {
-                                    selectedCustomer = cust
-                                    showCustomerPicker = false
-                                }
-                            )
                         }
                     }
                 }
