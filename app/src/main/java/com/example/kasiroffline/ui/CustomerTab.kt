@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,8 +25,17 @@ fun CustomerTab(viewModel: PosViewModel) {
     val customers by viewModel.customers.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
 
+    var searchQuery by remember { mutableStateOf("") }
     var showForm by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CustomerEntity?>(null) }
+
+    val filteredCustomers = remember(customers, searchQuery) {
+        if (searchQuery.isBlank()) customers
+        else customers.filter {
+            it.name.contains(searchQuery, ignoreCase = true) ||
+                it.phone.contains(searchQuery, ignoreCase = true)
+        }
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -37,47 +47,63 @@ fun CustomerTab(viewModel: PosViewModel) {
             }
         }
     ) { padding ->
-        if (customers.isEmpty()) {
-            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Belum ada data pelanggan", color = Color.Gray)
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.padding(padding).fillMaxSize(),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(customers, key = { it.id }) { cust ->
-                    val unpaidTotal = transactions
-                        .filter { it.transaction.customerId == cust.id && it.transaction.status == "BELUM_LUNAS" }
-                        .sumOf { (it.transaction.totalAmount - it.transaction.paidAmount).coerceAtLeast(0L) }
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                placeholder = { Text("Cari nama pelanggan...") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                singleLine = true
+            )
 
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(cust.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                if (cust.phone.isNotBlank()) Text("HP: ${cust.phone}", fontSize = 13.sp)
-                                if (cust.notes.isNotBlank()) Text(cust.notes, fontSize = 12.sp, color = Color.Gray)
-                                if (unpaidTotal > 0) {
-                                    Text(
-                                        "Sisa Tagihan: ${rupiah(unpaidTotal)}",
-                                        color = Color.Red,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp
-                                    )
+            if (filteredCustomers.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (customers.isEmpty()) "Belum ada data pelanggan" else "Pelanggan tidak ditemukan",
+                        color = Color.Gray
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filteredCustomers, key = { it.id }) { cust ->
+                        val unpaidTotal = transactions
+                            .filter { it.transaction.customerId == cust.id && it.transaction.status == "BELUM_LUNAS" }
+                            .sumOf { (it.transaction.totalAmount - it.transaction.paidAmount).coerceAtLeast(0L) }
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cust.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    if (cust.phone.isNotBlank()) Text("HP: ${cust.phone}", fontSize = 13.sp)
+                                    if (cust.notes.isNotBlank()) Text(cust.notes, fontSize = 12.sp, color = Color.Gray)
+                                    if (unpaidTotal > 0) {
+                                        Text(
+                                            "Sisa Tagihan: ${rupiah(unpaidTotal)}",
+                                            color = Color.Red,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
                                 }
-                            }
-                            IconButton(onClick = {
-                                editing = cust
-                                showForm = true
-                            }) {
-                                Icon(Icons.Default.Edit, "Edit")
-                            }
-                            IconButton(onClick = { viewModel.deleteCustomer(cust) }) {
-                                Icon(Icons.Default.Delete, "Hapus", tint = Color.Red)
+                                IconButton(onClick = {
+                                    editing = cust
+                                    showForm = true
+                                }) {
+                                    Icon(Icons.Default.Edit, "Edit")
+                                }
+                                IconButton(onClick = { viewModel.deleteCustomer(cust) }) {
+                                    Icon(Icons.Default.Delete, "Hapus", tint = Color.Red)
+                                }
                             }
                         }
                     }
