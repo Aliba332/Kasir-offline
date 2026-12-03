@@ -20,9 +20,10 @@ import java.util.Locale
 
 data class CartItem(
     val product: ProductEntity,
-    val qty: Int
+    val qty: Int,
+    val unitPrice: Long = product.price
 ) {
-    val subtotal: Long get() = product.price * qty
+    val subtotal: Long get() = unitPrice * qty
 }
 
 data class PurchaseCartItem(
@@ -150,7 +151,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
-    fun addToCart(product: ProductEntity): String? {
+    fun addToCart(product: ProductEntity, customPrice: Long? = null): String? {
         if (product.stock <= 0) return "Stok ${product.name} habis!"
         val currentList = _cart.value.toMutableList()
         val idx = currentList.indexOfFirst { it.product.id == product.id }
@@ -159,12 +160,24 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             if (currentItem.qty + 1 > product.stock) {
                 return "Stok ${product.name} tersisa ${product.stock} ${product.unit}"
             }
-            currentList[idx] = currentItem.copy(qty = currentItem.qty + 1)
+            currentList[idx] = currentItem.copy(
+                qty = currentItem.qty + 1,
+                unitPrice = (customPrice ?: currentItem.unitPrice).coerceAtLeast(0L)
+            )
         } else {
-            currentList.add(CartItem(product, 1))
+            currentList.add(CartItem(product, 1, (customPrice ?: product.price).coerceAtLeast(0L)))
         }
         _cart.value = currentList
         return null
+    }
+
+    fun setCartUnitPrice(productId: Long, price: Long) {
+        val currentList = _cart.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.product.id == productId }
+        if (idx >= 0) {
+            currentList[idx] = currentList[idx].copy(unitPrice = price.coerceAtLeast(0L))
+            _cart.value = currentList
+        }
     }
 
     fun setCartQuantity(product: ProductEntity, qty: Int): String? {
@@ -180,7 +193,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         if (idx >= 0) {
             currentList[idx] = currentList[idx].copy(product = product, qty = clamped)
         } else {
-            currentList.add(CartItem(product, clamped))
+            currentList.add(CartItem(product, clamped, product.price))
         }
         _cart.value = currentList
         return if (qty > product.stock) "Maksimal stok ${product.name} tersisa ${product.stock} ${product.unit}" else null
@@ -316,7 +329,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                 productId = it.product.id,
                 productName = it.product.name,
                 qty = it.qty,
-                priceAtSale = it.product.price,
+                priceAtSale = it.unitPrice,
                 subtotal = it.subtotal
             )
         }
