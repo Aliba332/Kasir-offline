@@ -224,7 +224,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             val item = currentList[idx]
             currentList[idx] = item.copy(qty = item.qty + 1)
         } else {
-            currentList.add(PurchaseCartItem(product, 1, product.price))
+            val defaultBuy = if (product.buyPrice > 0L) product.buyPrice else product.price
+            currentList.add(PurchaseCartItem(product, 1, defaultBuy))
         }
         _purchaseCart.value = currentList
     }
@@ -237,7 +238,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         } else if (idx >= 0) {
             currentList[idx] = currentList[idx].copy(product = product, qty = qty)
         } else {
-            currentList.add(PurchaseCartItem(product, qty, product.price))
+            val defaultBuy = if (product.buyPrice > 0L) product.buyPrice else product.price
+            currentList.add(PurchaseCartItem(product, qty, defaultBuy))
         }
         _purchaseCart.value = currentList
     }
@@ -439,15 +441,23 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { dao.deletePurchaseWithOption(purchaseWithItems, revertStock) }
     }
 
-    fun saveProduct(id: Long?, name: String, price: Long, stock: Int, unit: String) {
+    fun saveProduct(
+        id: Long?,
+        name: String,
+        buyPrice: Long,
+        stock: Int,
+        unit: String,
+        existingSellPrice: Long? = null
+    ) {
         viewModelScope.launch {
             dao.upsertProduct(
                 ProductEntity(
                     id = id ?: 0L,
                     name = name.trim(),
-                    price = price,
+                    price = existingSellPrice ?: buyPrice,
                     stock = stock,
-                    unit = unit.ifBlank { "pcs" }.trim()
+                    unit = unit.ifBlank { "pcs" }.trim(),
+                    buyPrice = buyPrice
                 )
             )
         }
