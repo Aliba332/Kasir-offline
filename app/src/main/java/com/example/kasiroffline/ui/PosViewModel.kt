@@ -25,6 +25,14 @@ data class CartItem(
     val subtotal: Long get() = product.price * qty
 }
 
+data class PurchaseCartItem(
+    val product: ProductEntity,
+    val qty: Int,
+    val unitPrice: Long
+) {
+    val subtotal: Long get() = unitPrice * qty
+}
+
 enum class PaymentMethod { TUNAI, BAYAR_SEBAGIAN, BAYAR_NANTI }
 
 class PosViewModel(application: Application) : AndroidViewModel(application) {
@@ -32,7 +40,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("kasir_store_settings", Context.MODE_PRIVATE)
     private val activationPrefs = application.getSharedPreferences("zales_activation_prefs", Context.MODE_PRIVATE)
 
-    // --- KUNCI AKTIVASI OFFLINE ---
     private val _isActivated = MutableStateFlow(activationPrefs.getBoolean("app_activated", false))
     val isActivated: StateFlow<Boolean> = _isActivated.asStateFlow()
 
@@ -70,7 +77,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         return "${first8.substring(0, 4)}-${first8.substring(4, 8)}"
     }
 
-    // --- DATA TOKO & TRANSAKSI ---
     private val _storeSettings = MutableStateFlow(loadSettings())
     val storeSettings: StateFlow<StoreSettings> = _storeSettings.asStateFlow()
 
@@ -80,13 +86,26 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     val customers: StateFlow<List<CustomerEntity>> = dao.getAllCustomers()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val suppliers: StateFlow<List<SupplierEntity>> = dao.getAllSuppliers()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val transactions: StateFlow<List<TransactionWithItems>> = dao.getAllTransactionsWithItems()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val purchases: StateFlow<List<PurchaseWithItems>> = dao.getAllPurchasesWithItems()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _cart = MutableStateFlow<List<CartItem>>(emptyList())
     val cart: StateFlow<List<CartItem>> = _cart.asStateFlow()
 
     val cartTotal: StateFlow<Long> = _cart
+        .map { list -> list.sumOf { it.subtotal } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    private val _purchaseCart = MutableStateFlow<List<PurchaseCartItem>>(emptyList())
+    val purchaseCart: StateFlow<List<PurchaseCartItem>> = _purchaseCart.asStateFlow()
+
+    val purchaseCartTotal: StateFlow<Long> = _purchaseCart
         .map { list -> list.sumOf { it.subtotal } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
@@ -148,6 +167,25 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         return null
     }
 
+    fun setCartQuantity(product: ProductEntity, qty: Int): String? {
+        val currentList = _cart.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.product.id == product.id }
+        if (qty <= 0) {
+            if (idx >= 0) currentList.removeAt(idx)
+            _cart.value = currentList
+            return null
+        }
+        if (product.stock <= 0) return "Stok ${product.name} habis!"
+        val clamped = qty.coerceAtMost(product.stock)
+        if (idx >= 0) {
+            currentList[idx] = currentList[idx].copy(product = product, qty = clamped)
+        } else {
+            currentList.add(CartItem(product, clamped))
+        }
+        _cart.value = currentList
+        return if (qty > product.stock) "Maksimal stok ${product.name} tersisa ${product.stock} ${product.unit}" else null
+    }
+
     fun decrementCart(productId: Long) {
         val currentList = _cart.value.toMutableList()
         val idx = currentList.indexOfFirst { it.product.id == productId }
@@ -164,6 +202,58 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCart() {
         _cart.value = emptyList()
+    }
+
+    fun addToPurchaseCart(product: ProductEntity) {
+        val currentList = _purchaseCart.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.product.id == product.id }
+        if (idx >= 0) {
+            val item = currentList[idx]
+            currentList[idx] = item.copy(qty = item.qty + 1)
+        } else {
+            currentList.add(PurchaseCartItem(product, 1, product.price))
+        }
+        _purchaseCart.value = currentList
+    }
+
+    fun setPurchaseCartQuantity(product: ProductEntity, qty: Int) {
+        val currentList = _purchaseCart.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.product.id == product.id }
+        if (qty <= 0) {
+            if (idx >= 0) currentList.removeAt(idx)
+        } else if (idx >= 0) {
+            currentList[idx] = currentList[idx].copy(product = product, qty = qty)
+        } else {
+            currentList.add(PurchaseCartItem(product, qty, product.price))
+        }
+        _purchaseCart.value = currentList
+    }
+
+    fun setPurchaseCartUnitPrice(productId: Long, price: Long) {
+        val currentList = _purchaseCart.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.product.id == productId }
+        if (idx >= 0) {
+            currentList[idx] = currentList[idx].copy(unitPrice = price.coerceAtLeast(0L))
+            _purchaseCart.value = currentList
+        }
+    }
+
+    fun decrementPurchaseCart(productId: Long) {
+        val currentList = _purchaseCart.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.product.id == productId }
+        if (idx >= 0) {
+            val item = currentList[idx]
+            if (item.qty > 1) {
+                currentList[idx] = item.copy(qty = item.qty - 1)
+            } else {
+                currentList.removeAt(idx)
+            }
+            _purchaseCart.value = currentList
+        }
+    }
+
+    fun clearPurchaseCart() {
+        _purchaseCart.value = emptyList()
     }
 
     fun checkout(
@@ -201,7 +291,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
         val now = System.currentTimeMillis()
         val invCode = "INV-" + SimpleDateFormat("yyMMddHHmmss", Locale.getDefault()).format(Date(now))
-
         val methodStr = when (paymentMethod) {
             PaymentMethod.TUNAI -> "TUNAI"
             PaymentMethod.BAYAR_SEBAGIAN -> "BAYAR_SEBAGIAN"
@@ -222,7 +311,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             status = statusStr,
             createdAt = now
         )
-
         val itemEntities = currentCart.map {
             TransactionItemEntity(
                 productId = it.product.id,
@@ -237,28 +325,105 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val txId = dao.checkoutTransaction(txEntity, itemEntities)
                 _cart.value = emptyList()
-                val savedTx = TransactionWithItems(
-                    transaction = txEntity.copy(id = txId),
-                    items = itemEntities.map { it.copy(transactionId = txId) }
-                )
-                onSuccess(savedTx)
+                onSuccess(TransactionWithItems(txEntity.copy(id = txId), itemEntities.map { it.copy(transactionId = txId) }))
             } catch (e: Exception) {
                 onError(e.message ?: "Gagal menyimpan transaksi")
             }
         }
     }
 
-    fun payInstallment(txId: Long, additionalPaid: Long) {
-        if (additionalPaid <= 0L) return
+    fun checkoutPurchase(
+        supplier: SupplierEntity?,
+        paymentMethod: PaymentMethod,
+        paidAmount: Long,
+        onSuccess: (PurchaseWithItems) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val currentCart = _purchaseCart.value
+        if (currentCart.isEmpty()) {
+            onError("Daftar pembelian masih kosong")
+            return
+        }
+        if ((paymentMethod == PaymentMethod.BAYAR_NANTI || paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) && supplier == null) {
+            onError("Pembayaran '${if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) "Bayar Sebagian" else "Bayar Nanti"}' wajib memilih pemasok!")
+            return
+        }
+
+        val total = currentCart.sumOf { it.subtotal }
+        if (paymentMethod == PaymentMethod.TUNAI && paidAmount < total) {
+            onError("Nominal pembayaran tunai kurang dari total pembelian!")
+            return
+        }
+        if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) {
+            if (paidAmount <= 0L) {
+                onError("Masukkan nominal bayar sebagian (harus lebih dari Rp 0)!")
+                return
+            }
+            if (paidAmount >= total) {
+                onError("Nominal bayar sudah mencapai total pembelian, silakan pilih metode Tunai.")
+                return
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val invCode = "BL-" + SimpleDateFormat("yyMMddHHmmss", Locale.getDefault()).format(Date(now))
+        val methodStr = when (paymentMethod) {
+            PaymentMethod.TUNAI -> "TUNAI"
+            PaymentMethod.BAYAR_SEBAGIAN -> "BAYAR_SEBAGIAN"
+            PaymentMethod.BAYAR_NANTI -> "BAYAR_NANTI"
+        }
+        val actualPaid = if (paymentMethod == PaymentMethod.BAYAR_NANTI) 0L else paidAmount
+        val change = if (paymentMethod == PaymentMethod.TUNAI) (paidAmount - total).coerceAtLeast(0L) else 0L
+        val statusStr = if (paymentMethod == PaymentMethod.TUNAI) "LUNAS" else "BELUM_LUNAS"
+
+        val purchaseEntity = PurchaseEntity(
+            invoiceNumber = invCode,
+            supplierId = supplier?.id,
+            supplierName = supplier?.name ?: "Pemasok Umum",
+            totalAmount = total,
+            paidAmount = actualPaid,
+            changeAmount = change,
+            paymentMethod = methodStr,
+            status = statusStr,
+            createdAt = now
+        )
+        val itemEntities = currentCart.map {
+            PurchaseItemEntity(
+                productId = it.product.id,
+                productName = it.product.name,
+                qty = it.qty,
+                priceAtPurchase = it.unitPrice,
+                subtotal = it.subtotal
+            )
+        }
+
         viewModelScope.launch {
-            dao.addPartialPayment(txId, additionalPaid)
+            try {
+                val pId = dao.checkoutPurchase(purchaseEntity, itemEntities)
+                _purchaseCart.value = emptyList()
+                onSuccess(PurchaseWithItems(purchaseEntity.copy(id = pId), itemEntities.map { it.copy(purchaseId = pId) }))
+            } catch (e: Exception) {
+                onError(e.message ?: "Gagal menyimpan pembelian")
+            }
         }
     }
 
+    fun payInstallment(txId: Long, additionalPaid: Long) {
+        if (additionalPaid <= 0L) return
+        viewModelScope.launch { dao.addPartialPayment(txId, additionalPaid) }
+    }
+
     fun deleteTransaction(txWithItems: TransactionWithItems, restoreStock: Boolean) {
-        viewModelScope.launch {
-            dao.deleteTransactionWithOption(txWithItems, restoreStock)
-        }
+        viewModelScope.launch { dao.deleteTransactionWithOption(txWithItems, restoreStock) }
+    }
+
+    fun payPurchaseInstallment(purchaseId: Long, additionalPaid: Long) {
+        if (additionalPaid <= 0L) return
+        viewModelScope.launch { dao.addPurchasePayment(purchaseId, additionalPaid) }
+    }
+
+    fun deletePurchase(purchaseWithItems: PurchaseWithItems, revertStock: Boolean) {
+        viewModelScope.launch { dao.deletePurchaseWithOption(purchaseWithItems, revertStock) }
     }
 
     fun saveProduct(id: Long?, name: String, price: Long, stock: Int, unit: String) {
@@ -273,10 +438,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
-    }
-
-    fun addStock(productId: Long, delta: Int) {
-        viewModelScope.launch { dao.addStock(productId, delta) }
     }
 
     fun deleteProduct(product: ProductEntity) {
@@ -298,6 +459,23 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteCustomer(customer: CustomerEntity) {
         viewModelScope.launch { dao.deleteCustomer(customer) }
+    }
+
+    fun saveSupplier(id: Long?, name: String, phone: String, notes: String) {
+        viewModelScope.launch {
+            dao.upsertSupplier(
+                SupplierEntity(
+                    id = id ?: 0L,
+                    name = name.trim(),
+                    phone = phone.trim(),
+                    notes = notes.trim()
+                )
+            )
+        }
+    }
+
+    fun deleteSupplier(supplier: SupplierEntity) {
+        viewModelScope.launch { dao.deleteSupplier(supplier) }
     }
 
     fun setPaperSize(size: ThermalPaperSize) {
@@ -329,19 +507,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val res = if (useSolidLineGraphic) {
-                ThermalPrinterHelper.printNotaBitmap(
-                    context = getApplication(),
-                    device = printer,
-                    draft = draft,
-                    paperSize = _paperSize.value
-                )
+                ThermalPrinterHelper.printNotaBitmap(getApplication(), printer, draft, _paperSize.value)
             } else {
-                ThermalPrinterHelper.printNotaPlainText(
-                    context = getApplication(),
-                    device = printer,
-                    draft = draft,
-                    paperSize = _paperSize.value
-                )
+                ThermalPrinterHelper.printNotaPlainText(getApplication(), printer, draft, _paperSize.value)
             }
             res.onSuccess { msg -> onResult(true, msg) }
                 .onFailure { err -> onResult(false, "Gagal cetak: ${err.message}") }
