@@ -71,77 +71,137 @@ fun CashierTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filteredProducts, key = { it.id }) { product ->
-                    val inCartQty = cart.find { it.product.id == product.id }?.qty ?: 0
+                    val cartItem = cart.find { it.product.id == product.id }
+                    val inCartQty = cartItem?.qty ?: 0
+                    val activePrice = cartItem?.unitPrice ?: product.price
+
                     var qtyText by remember(product.id, inCartQty) {
                         mutableStateOf(if (inCartQty > 0) inCartQty.toString() else "")
                     }
+                    var priceText by remember(product.id, product.price, cartItem != null) {
+                        mutableStateOf(activePrice.toString())
+                    }
 
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(product.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                Text(rupiah(product.price), color = MaterialTheme.colorScheme.primary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    "Stok: ${product.stock} ${product.unit}",
+                                    text = product.name,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Stok: ${product.stock} ${product.unit}",
                                     fontSize = 12.sp,
                                     color = if (product.stock <= 3) Color.Red else Color.Gray
                                 )
                             }
 
-                            if (inCartQty > 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                // Kolom Harga Jual bisa diketik per pelanggan
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = { viewModel.decrementCart(product.id) },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(Icons.Default.RemoveCircleOutline, "Kurang")
-                                    }
+                                    Text(
+                                        text = "Rp ",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                     Box(
                                         modifier = Modifier
-                                            .width(56.dp)
+                                            .width(105.dp)
                                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
-                                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center
+                                            .padding(vertical = 6.dp, horizontal = 8.dp)
                                     ) {
                                         BasicTextField(
-                                            value = qtyText,
+                                            value = priceText,
                                             onValueChange = { raw ->
                                                 val digits = raw.filter { it.isDigit() }
-                                                qtyText = digits
-                                                val num = digits.toIntOrNull()
-                                                if (num != null && num > 0) {
-                                                    viewModel.setCartQuantity(product, num)?.let(onMessage)
+                                                priceText = digits
+                                                if (inCartQty > 0) {
+                                                    viewModel.setCartUnitPrice(product.id, digits.toLongOrNull() ?: 0L)
                                                 }
                                             },
                                             singleLine = true,
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                             textStyle = TextStyle(
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
                                             ),
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { viewModel.addToCart(product)?.let(onMessage) },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(Icons.Default.AddCircleOutline, "Tambah")
-                                    }
                                 }
-                            } else {
-                                FilledTonalButton(
-                                    onClick = { viewModel.addToCart(product)?.let(onMessage) },
-                                    enabled = product.stock > 0
-                                ) {
-                                    Text(if (product.stock > 0) "+ Keranjang" else "Habis")
+
+                                // Kontrol Jumlah (-, ketik angka, +)
+                                if (inCartQty > 0) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { viewModel.decrementCart(product.id) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Default.RemoveCircleOutline, "Kurang")
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .width(54.dp)
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                                .padding(vertical = 6.dp, horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            BasicTextField(
+                                                value = qtyText,
+                                                onValueChange = { raw ->
+                                                    val digits = raw.filter { it.isDigit() }
+                                                    qtyText = digits
+                                                    val num = digits.toIntOrNull()
+                                                    if (num != null && num > 0) {
+                                                        viewModel.setCartQuantity(product, num)?.let(onMessage)
+                                                    }
+                                                },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                textStyle = TextStyle(
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Center,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                viewModel.addToCart(product, priceText.toLongOrNull())?.let(onMessage)
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Default.AddCircleOutline, "Tambah")
+                                        }
+                                    }
+                                } else {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            viewModel.addToCart(product, priceText.toLongOrNull())?.let(onMessage)
+                                        },
+                                        enabled = product.stock > 0
+                                    ) {
+                                        Text(if (product.stock > 0) "+ Keranjang" else "Habis")
+                                    }
                                 }
                             }
                         }
