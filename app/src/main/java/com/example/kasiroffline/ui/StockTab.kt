@@ -128,148 +128,21 @@ fun StockTab(
         else purchases
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        PurchaseSummaryCard(purchases = purchases)
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilterChip(
-                selected = subMode == 0,
-                onClick = { subMode = 0 },
-                label = { Text("Beli & Stok") }
-            )
-            FilterChip(
-                selected = subMode == 1,
-                onClick = { subMode = 1 },
-                label = { Text("Uang Keluar & Utang (${purchases.size})") }
-            )
-            Spacer(Modifier.weight(1f))
+    Scaffold(
+        floatingActionButton = {
             if (subMode == 0) {
-                FilledTonalButton(
+                FloatingActionButton(
                     onClick = {
                         editingProduct = null
                         showProductForm = true
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Barang", fontSize = 12.sp)
-                }
-            }
-        }
-
-        if (subMode == 0) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                placeholder = { Text("Cari barang untuk dibeli / atur stok...") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                singleLine = true
-            )
-
-            if (filteredProducts.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Belum ada barang. Ketuk '+ Barang' di atas.", color = Color.Gray)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(filteredProducts, key = { it.id }) { item ->
-                        val inBuyQty = purchaseCart.find { it.product.id == item.id }?.qty ?: 0
-                        var qtyText by remember(item.id, inBuyQty) {
-                            mutableStateOf(if (inBuyQty > 0) inBuyQty.toString() else "")
-                        }
-
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                        Text("Harga Jual: ${rupiah(item.price)} / ${item.unit}", fontSize = 13.sp)
-                                        Text("Sisa Stok: ${item.stock} ${item.unit}", fontWeight = FontWeight.Medium)
-                                    }
-                                    IconButton(onClick = {
-                                        editingProduct = item
-                                        showProductForm = true
-                                    }) {
-                                        Icon(Icons.Default.Edit, "Edit")
-                                    }
-                                    IconButton(onClick = { viewModel.deleteProduct(item) }) {
-                                        Icon(Icons.Default.Delete, "Hapus", tint = Color.Red)
-                                    }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (inBuyQty > 0) {
-                                        IconButton(
-                                            onClick = { viewModel.decrementPurchaseCart(item.id) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(Icons.Default.RemoveCircleOutline, "Kurang")
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .width(56.dp)
-                                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
-                                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            BasicTextField(
-                                                value = qtyText,
-                                                onValueChange = { raw ->
-                                                    val digits = raw.filter { it.isDigit() }
-                                                    qtyText = digits
-                                                    val num = digits.toIntOrNull()
-                                                    if (num != null && num > 0) {
-                                                        viewModel.setPurchaseCartQuantity(item, num)
-                                                    }
-                                                },
-                                                singleLine = true,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                textStyle = TextStyle(
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    textAlign = TextAlign.Center,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                ),
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.addToPurchaseCart(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(Icons.Default.AddCircleOutline, "Tambah")
-                                        }
-                                    } else {
-                                        FilledTonalButton(onClick = { viewModel.addToPurchaseCart(item) }) {
-                                            Text("+ Beli Stok")
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
+                ) {
+                    Icon(Icons.Default.AddShoppingCart, contentDescription = "Tambah Barang / Pembelian")
                 }
             }
-
-            if (purchaseCart.isNotEmpty()) {
+        },
+        bottomBar = {
+            if (subMode == 0 && purchaseCart.isNotEmpty()) {
                 Surface(tonalElevation = 6.dp, shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -292,93 +165,223 @@ fun StockTab(
                     }
                 }
             }
-        } else {
+        }
+    ) { scaffoldPadding ->
+        Column(modifier = Modifier.padding(scaffoldPadding).fillMaxSize()) {
+            PurchaseSummaryCard(purchases = purchases)
+
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterChip(
-                    selected = !filterDebtOnly,
-                    onClick = { filterDebtOnly = false },
-                    label = { Text("Semua (${purchases.size})") }
+                    selected = subMode == 0,
+                    onClick = { subMode = 0 },
+                    label = { Text("Beli & Stok") }
                 )
                 FilterChip(
-                    selected = filterDebtOnly,
-                    onClick = { filterDebtOnly = true },
-                    label = {
-                        val cnt = purchases.count { it.purchase.status == "BELUM_LUNAS" }
-                        Text("Utang Belum Lunas ($cnt)")
-                    }
+                    selected = subMode == 1,
+                    onClick = { subMode = 1 },
+                    label = { Text("Uang Keluar & Utang (${purchases.size})") }
                 )
             }
 
-            if (displayedPurchases.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Belum ada riwayat pembelian", color = Color.Gray)
+            if (subMode == 0) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    placeholder = { Text("Cari barang untuk dibeli / hitung ulang stok...") },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    singleLine = true
+                )
+
+                if (filteredProducts.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("Belum ada barang. Ketuk tombol + di kanan bawah.", color = Color.Gray)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 84.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filteredProducts, key = { it.id }) { item ->
+                            val inBuyQty = purchaseCart.find { it.product.id == item.id }?.qty ?: 0
+                            var qtyText by remember(item.id, inBuyQty) {
+                                mutableStateOf(if (inBuyQty > 0) inBuyQty.toString() else "")
+                            }
+                            val shownBuyPrice = if (item.buyPrice > 0L) item.buyPrice else item.price
+
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(item.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                            Text("Harga Beli: ${rupiah(shownBuyPrice)} / ${item.unit}", fontSize = 13.sp)
+                                            Text("Sisa Stok: ${item.stock} ${item.unit}", fontWeight = FontWeight.Medium)
+                                        }
+                                        IconButton(onClick = {
+                                            editingProduct = item
+                                            showProductForm = true
+                                        }) {
+                                            Icon(Icons.Default.Edit, "Edit")
+                                        }
+                                        IconButton(onClick = { viewModel.deleteProduct(item) }) {
+                                            Icon(Icons.Default.Delete, "Hapus", tint = Color.Red)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (inBuyQty > 0) {
+                                            IconButton(
+                                                onClick = { viewModel.decrementPurchaseCart(item.id) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(Icons.Default.RemoveCircleOutline, "Kurang")
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(56.dp)
+                                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                BasicTextField(
+                                                    value = qtyText,
+                                                    onValueChange = { raw ->
+                                                        val digits = raw.filter { it.isDigit() }
+                                                        qtyText = digits
+                                                        val num = digits.toIntOrNull()
+                                                        if (num != null && num > 0) {
+                                                            viewModel.setPurchaseCartQuantity(item, num)
+                                                        }
+                                                    },
+                                                    singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    textStyle = TextStyle(
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        textAlign = TextAlign.Center,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    ),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { viewModel.addToPurchaseCart(item) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(Icons.Default.AddCircleOutline, "Tambah")
+                                            }
+                                        } else {
+                                            FilledTonalButton(onClick = { viewModel.addToPurchaseCart(item) }) {
+                                                Text("+ Beli Stok")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(displayedPurchases, key = { it.purchase.id }) { pw ->
-                        val p = pw.purchase
-                        val dateStr = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
-                            .format(Date(p.createdAt))
-                        val isUnpaid = p.status == "BELUM_LUNAS"
-                        val rem = (p.totalAmount - p.paidAmount).coerceAtLeast(0L)
-                        val methodLabel = when (p.paymentMethod) {
-                            "TUNAI" -> "Tunai"
-                            "BAYAR_SEBAGIAN" -> "Bayar Sebagian"
-                            else -> "Bayar Nanti"
+                    FilterChip(
+                        selected = !filterDebtOnly,
+                        onClick = { filterDebtOnly = false },
+                        label = { Text("Semua (${purchases.size})") }
+                    )
+                    FilterChip(
+                        selected = filterDebtOnly,
+                        onClick = { filterDebtOnly = true },
+                        label = {
+                            val cnt = purchases.count { it.purchase.status == "BELUM_LUNAS" }
+                            Text("Utang Belum Lunas ($cnt)")
                         }
+                    )
+                }
 
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(p.invoiceNumber, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = if (isUnpaid) "BELUM LUNAS" else "LUNAS",
-                                        color = if (isUnpaid) Color.Red else Color(0xFF2E7D32),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                Text("Pemasok: ${p.supplierName}")
-                                Text("Metode: $methodLabel")
-                                Text(dateStr, fontSize = 12.sp, color = Color.Gray)
-                                Spacer(Modifier.height(4.dp))
-                                Text("Total Beli: ${rupiah(p.totalAmount)}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text("Uang Keluar: ${rupiah(p.paidAmount)}", fontSize = 13.sp, color = Color(0xFF2E7D32))
-                                if (rem > 0L) {
-                                    Text("Sisa Utang: ${rupiah(rem)}", fontSize = 13.sp, color = Color.Red, fontWeight = FontWeight.SemiBold)
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(onClick = { onOpenPrintPurchase(pw) }) {
-                                        Icon(Icons.Default.Print, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Cetak")
-                                    }
-                                    if (isUnpaid) {
-                                        Button(onClick = { purchaseToPay = p }) { Text("Bayar") }
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    OutlinedButton(
-                                        onClick = { purchaseToDelete = pw },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)
+                if (displayedPurchases.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("Belum ada riwayat pembelian", color = Color.Gray)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(displayedPurchases, key = { it.purchase.id }) { pw ->
+                            val p = pw.purchase
+                            val dateStr = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
+                                .format(Date(p.createdAt))
+                            val isUnpaid = p.status == "BELUM_LUNAS"
+                            val rem = (p.totalAmount - p.paidAmount).coerceAtLeast(0L)
+                            val methodLabel = when (p.paymentMethod) {
+                                "TUNAI" -> "Tunai"
+                                "BAYAR_SEBAGIAN" -> "Bayar Sebagian"
+                                else -> "Bayar Nanti"
+                            }
+
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Hapus")
+                                        Text(p.invoiceNumber, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (isUnpaid) "BELUM LUNAS" else "LUNAS",
+                                            color = if (isUnpaid) Color.Red else Color(0xFF2E7D32),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Text("Pemasok: ${p.supplierName}")
+                                    Text("Metode: $methodLabel")
+                                    Text(dateStr, fontSize = 12.sp, color = Color.Gray)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("Total Beli: ${rupiah(p.totalAmount)}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    Text("Uang Keluar: ${rupiah(p.paidAmount)}", fontSize = 13.sp, color = Color(0xFF2E7D32))
+                                    if (rem > 0L) {
+                                        Text("Sisa Utang: ${rupiah(rem)}", fontSize = 13.sp, color = Color.Red, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(onClick = { onOpenPrintPurchase(pw) }) {
+                                            Icon(Icons.Default.Print, null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Cetak")
+                                        }
+                                        if (isUnpaid) {
+                                            Button(onClick = { purchaseToPay = p }) { Text("Bayar") }
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        OutlinedButton(
+                                            onClick = { purchaseToDelete = pw },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)
+                                        ) {
+                                            Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Hapus")
+                                        }
                                     }
                                 }
                             }
@@ -393,8 +396,15 @@ fun StockTab(
         ProductFormDialog(
             initial = editingProduct,
             onDismiss = { showProductForm = false },
-            onSave = { name, price, stock, unit ->
-                viewModel.saveProduct(editingProduct?.id, name, price, stock, unit)
+            onSave = { name, buyPrice, stock, unit ->
+                viewModel.saveProduct(
+                    id = editingProduct?.id,
+                    name = name,
+                    buyPrice = buyPrice,
+                    stock = stock,
+                    unit = unit,
+                    existingSellPrice = editingProduct?.price
+                )
                 showProductForm = false
             }
         )
@@ -699,28 +709,32 @@ fun ProductFormDialog(
     onDismiss: () -> Unit,
     onSave: (String, Long, Int, String) -> Unit
 ) {
+    val initialBuy = if (initial != null) {
+        if (initial.buyPrice > 0L) initial.buyPrice else initial.price
+    } else null
+
     var name by remember { mutableStateOf(initial?.name ?: "") }
-    var price by remember { mutableStateOf(initial?.price?.toString() ?: "") }
+    var buyPrice by remember { mutableStateOf(initialBuy?.toString() ?: "") }
     var stock by remember { mutableStateOf(initial?.stock?.toString() ?: "0") }
     var unit by remember { mutableStateOf(initial?.unit ?: "pcs") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Tambah Barang" else "Edit Barang") },
+        title = { Text(if (initial == null) "Tambah Barang / Stok" else "Edit Barang & Stok") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Barang") }, singleLine = true)
                 OutlinedTextField(
-                    value = price,
-                    onValueChange = { price = it.filter { c -> c.isDigit() } },
-                    label = { Text("Harga Jual (Rp)") },
+                    value = buyPrice,
+                    onValueChange = { buyPrice = it.filter { c -> c.isDigit() } },
+                    label = { Text("Harga Beli (Rp)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = stock,
                     onValueChange = { stock = it.filter { c -> c.isDigit() } },
-                    label = { Text("Stok Awal / Saat Ini") },
+                    label = { Text("Stok Saat Ini") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
                 )
@@ -729,7 +743,7 @@ fun ProductFormDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val p = price.toLongOrNull() ?: 0L
+                val p = buyPrice.toLongOrNull() ?: 0L
                 val s = stock.toIntOrNull() ?: 0
                 if (name.isNotBlank()) onSave(name, p, s, unit)
             }) { Text("Simpan") }
