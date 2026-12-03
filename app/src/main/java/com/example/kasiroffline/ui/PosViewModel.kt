@@ -441,25 +441,43 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { dao.deletePurchaseWithOption(purchaseWithItems, revertStock) }
     }
 
-    fun saveProduct(
+    fun saveProductAndMaybeBuy(
         id: Long?,
         name: String,
         buyPrice: Long,
         stock: Int,
         unit: String,
-        existingSellPrice: Long? = null
+        existingSellPrice: Long?,
+        recordAsPurchase: Boolean,
+        onReadyForPurchaseCheckout: () -> Unit
     ) {
         viewModelScope.launch {
-            dao.upsertProduct(
-                ProductEntity(
-                    id = id ?: 0L,
-                    name = name.trim(),
-                    price = existingSellPrice ?: buyPrice,
-                    stock = stock,
-                    unit = unit.ifBlank { "pcs" }.trim(),
+            val cleanName = name.trim()
+            val cleanUnit = unit.ifBlank { "pcs" }.trim()
+            if (id == null && recordAsPurchase && stock > 0) {
+                val newProduct = ProductEntity(
+                    id = 0L,
+                    name = cleanName,
+                    price = buyPrice,
+                    stock = 0,
+                    unit = cleanUnit,
                     buyPrice = buyPrice
                 )
-            )
+                val newId = dao.upsertProduct(newProduct)
+                setPurchaseCartQuantity(newProduct.copy(id = newId), stock)
+                onReadyForPurchaseCheckout()
+            } else {
+                dao.upsertProduct(
+                    ProductEntity(
+                        id = id ?: 0L,
+                        name = cleanName,
+                        price = existingSellPrice ?: buyPrice,
+                        stock = stock,
+                        unit = cleanUnit,
+                        buyPrice = buyPrice
+                    )
+                )
+            }
         }
     }
 
