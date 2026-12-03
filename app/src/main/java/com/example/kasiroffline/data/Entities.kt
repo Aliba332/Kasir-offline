@@ -1,5 +1,6 @@
 package com.example.kasiroffline.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -13,7 +14,8 @@ data class ProductEntity(
     val name: String,
     val price: Long,
     val stock: Int,
-    val unit: String = "pcs"
+    val unit: String = "pcs",
+    @ColumnInfo(defaultValue = "0") val buyPrice: Long = 0L
 )
 
 @Entity(tableName = "customers")
