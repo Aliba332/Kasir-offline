@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AppDao {
-    // --- PRODUK / STOK ---
     @Query("SELECT * FROM products ORDER BY name ASC")
     fun getAllProducts(): Flow<List<ProductEntity>>
 
@@ -18,10 +17,12 @@ interface AppDao {
     @Query("UPDATE products SET stock = stock + :delta WHERE id = :productId")
     suspend fun addStock(productId: Long, delta: Int)
 
+    @Query("UPDATE products SET stock = MAX(0, stock - :qty) WHERE id = :productId")
+    suspend fun reduceStockSafe(productId: Long, qty: Int)
+
     @Query("UPDATE products SET stock = stock - :qty WHERE id = :productId AND stock >= :qty")
     suspend fun deductStock(productId: Long, qty: Int): Int
 
-    // --- PELANGGAN ---
     @Query("SELECT * FROM customers ORDER BY name ASC")
     fun getAllCustomers(): Flow<List<CustomerEntity>>
 
@@ -31,7 +32,15 @@ interface AppDao {
     @Delete
     suspend fun deleteCustomer(customer: CustomerEntity)
 
-    // --- TRANSAKSI ---
+    @Query("SELECT * FROM suppliers ORDER BY name ASC")
+    fun getAllSuppliers(): Flow<List<SupplierEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSupplier(supplier: SupplierEntity): Long
+
+    @Delete
+    suspend fun deleteSupplier(supplier: SupplierEntity)
+
     @Transaction
     @Query("SELECT * FROM transactions ORDER BY createdAt DESC")
     fun getAllTransactionsWithItems(): Flow<List<TransactionWithItems>>
@@ -99,5 +108,71 @@ interface AppDao {
         val itemsWithId = items.map { it.copy(transactionId = txId) }
         insertTransactionItems(itemsWithId)
         return txId
+    }
+
+    @Transaction
+    @Query("SELECT * FROM purchases ORDER BY createdAt DESC")
+    fun getAllPurchasesWithItems(): Flow<List<PurchaseWithItems>>
+
+    @Insert
+    suspend fun insertPurchase(purchase: PurchaseEntity): Long
+
+    @Insert
+    suspend fun insertPurchaseItems(items: List<PurchaseItemEntity>)
+
+    @Query("SELECT * FROM purchases WHERE id = :purchaseId LIMIT 1")
+    suspend fun getPurchaseById(purchaseId: Long): PurchaseEntity?
+
+    @Update
+    suspend fun updatePurchase(purchase: PurchaseEntity)
+
+    @Transaction
+    suspend fun addPurchasePayment(purchaseId: Long, additionalPaid: Long) {
+        val p = getPurchaseById(purchaseId) ?: return
+        val newTotalPaid = p.paidAmount + additionalPaid
+        val updated = if (newTotalPaid >= p.totalAmount) {
+            p.copy(
+                paidAmount = p.totalAmount,
+                changeAmount = (newTotalPaid - p.totalAmount).coerceAtLeast(0L),
+                status = "LUNAS"
+            )
+        } else {
+            p.copy(
+                paidAmount = newTotalPaid,
+                changeAmount = 0L,
+                status = "BELUM_LUNAS"
+            )
+        }
+        updatePurchase(updated)
+    }
+
+    @Delete
+    suspend fun deletePurchase(purchase: PurchaseEntity)
+
+    @Transaction
+    suspend fun deletePurchaseWithOption(
+        purchaseWithItems: PurchaseWithItems,
+        revertStock: Boolean
+    ) {
+        if (revertStock) {
+            for (item in purchaseWithItems.items) {
+                reduceStockSafe(item.productId, item.qty)
+            }
+        }
+        deletePurchase(purchaseWithItems.purchase)
+    }
+
+    @Transaction
+    suspend fun checkoutPurchase(
+        purchase: PurchaseEntity,
+        items: List<PurchaseItemEntity>
+    ): Long {
+        for (item in items) {
+            addStock(item.productId, item.qty)
+        }
+        val pId = insertPurchase(purchase)
+        val itemsWithId = items.map { it.copy(purchaseId = pId) }
+        insertPurchaseItems(itemsWithId)
+        return pId
     }
 }
