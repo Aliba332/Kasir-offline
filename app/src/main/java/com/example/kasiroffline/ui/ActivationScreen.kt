@@ -83,7 +83,6 @@ fun ActivationScreen(viewModel: PosViewModel) {
                     textAlign = TextAlign.Center
                 )
 
-                // Kotak Kode Perangkat + Tombol Salin Kode
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
