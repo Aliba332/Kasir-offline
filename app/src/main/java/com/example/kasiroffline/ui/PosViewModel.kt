@@ -445,20 +445,21 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         id: Long?,
         name: String,
         buyPrice: Long,
+        sellPrice: Long,
         stock: Int,
         unit: String,
-        existingSellPrice: Long?,
         recordAsPurchase: Boolean,
         onReadyForPurchaseCheckout: () -> Unit
     ) {
         viewModelScope.launch {
             val cleanName = name.trim()
             val cleanUnit = unit.ifBlank { "pcs" }.trim()
+            val finalSell = if (sellPrice > 0L) sellPrice else buyPrice
             if (id == null && recordAsPurchase && stock > 0) {
                 val newProduct = ProductEntity(
                     id = 0L,
                     name = cleanName,
-                    price = buyPrice,
+                    price = finalSell,
                     stock = 0,
                     unit = cleanUnit,
                     buyPrice = buyPrice
@@ -471,7 +472,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                     ProductEntity(
                         id = id ?: 0L,
                         name = cleanName,
-                        price = existingSellPrice ?: buyPrice,
+                        price = finalSell,
                         stock = stock,
                         unit = cleanUnit,
                         buyPrice = buyPrice
@@ -505,55 +506,4 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun saveSupplier(id: Long?, name: String, phone: String, notes: String) {
         viewModelScope.launch {
             dao.upsertSupplier(
-                SupplierEntity(
-                    id = id ?: 0L,
-                    name = name.trim(),
-                    phone = phone.trim(),
-                    notes = notes.trim()
-                )
-            )
-        }
-    }
-
-    fun deleteSupplier(supplier: SupplierEntity) {
-        viewModelScope.launch { dao.deleteSupplier(supplier) }
-    }
-
-    fun setPaperSize(size: ThermalPaperSize) {
-        _paperSize.value = size
-        prefs.edit().putString("paper_size", size.name).apply()
-    }
-
-    fun refreshPrinters() {
-        val list = ThermalPrinterHelper.getPairedPrinters(getApplication())
-        _pairedPrinters.value = list
-        if (_selectedPrinter.value == null && list.isNotEmpty()) {
-            _selectedPrinter.value = list.first()
-        }
-    }
-
-    fun selectPrinter(device: BluetoothDevice) {
-        _selectedPrinter.value = device
-    }
-
-    fun printNota(
-        draft: NotaDraft,
-        useSolidLineGraphic: Boolean,
-        onResult: (Boolean, String) -> Unit
-    ) {
-        val printer = _selectedPrinter.value
-        if (printer == null) {
-            onResult(false, "Pilih printer Bluetooth terlebih dahulu")
-            return
-        }
-        viewModelScope.launch {
-            val res = if (useSolidLineGraphic) {
-                ThermalPrinterHelper.printNotaBitmap(getApplication(), printer, draft, _paperSize.value)
-            } else {
-                ThermalPrinterHelper.printNotaPlainText(getApplication(), printer, draft, _paperSize.value)
-            }
-            res.onSuccess { msg -> onResult(true, msg) }
-                .onFailure { err -> onResult(false, "Gagal cetak: ${err.message}") }
-        }
-    }
-}
+                SupplierEnti
