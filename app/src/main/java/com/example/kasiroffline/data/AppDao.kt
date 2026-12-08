@@ -8,6 +8,9 @@ interface AppDao {
     @Query("SELECT * FROM products ORDER BY name ASC")
     fun getAllProducts(): Flow<List<ProductEntity>>
 
+    @Query("SELECT * FROM products WHERE id = :productId LIMIT 1")
+    suspend fun getProductById(productId: Long): ProductEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProduct(product: ProductEntity): Long
 
@@ -20,8 +23,32 @@ interface AppDao {
     @Query("UPDATE products SET stock = MAX(0, stock - :qty) WHERE id = :productId")
     suspend fun reduceStockSafe(productId: Long, qty: Int)
 
-    @Query("UPDATE products SET stock = stock - :qty WHERE id = :productId AND stock >= :qty")
-    suspend fun deductStock(productId: Long, qty: Int): Int
+    @Transaction
+    suspend fun addStockUnit(productId: Long, qty: Int, isPcs: Boolean) {
+        val p = getProductById(productId) ?: return
+        if (!isPcs) {
+            upsertProduct(p.copy(stock = p.stock + qty))
+        } else {
+            val per = p.pcsPerUnit.coerceAtLeast(1)
+            val totalPcs = p.stock * per + p.loosePcs + qty
+            upsertProduct(p.copy(stock = totalPcs / per, loosePcs = totalPcs % per))
+        }
+    }
+
+    @Transaction
+    suspend fun deductStockUnit(productId: Long, qty: Int, isPcs: Boolean, productNameFallback: String) {
+        val p = getProductById(productId) ?: throw IllegalStateException("Produk '$productNameFallback' tidak ditemukan!")
+        if (!isPcs) {
+            if (p.stock < qty) throw IllegalStateException("Stok '${p.name}' tidak mencukupi!")
+            upsertProduct(p.copy(stock = p.stock - qty))
+        } else {
+            val per = p.pcsPerUnit.coerceAtLeast(1)
+            val totalPcs = p.stock * per + p.loosePcs
+            if (totalPcs < qty) throw IllegalStateException("Stok '${p.name}' tersisa $totalPcs pcs!")
+            val rem = totalPcs - qty
+            upsertProduct(p.copy(stock = rem / per, loosePcs = rem % per))
+        }
+    }
 
     @Query("SELECT * FROM customers ORDER BY name ASC")
     fun getAllCustomers(): Flow<List<CustomerEntity>>
@@ -65,11 +92,7 @@ interface AppDao {
         val tx = getTransactionById(transactionId) ?: return
         val newTotalPaid = tx.paidAmount + additionalPaid
         val updated = if (newTotalPaid >= tx.totalAmount) {
-            tx.copy(
-                paidAmount = tx.totalAmount,
-                changeAmount = (newTotalPaid - tx.totalAmount).coerceAtLeast(0L),
-                status = "LUNAS"
-            )
+            tx.copy(paidAmount = tx.totalAmount, changeAmount = (newTotalPaid - tx.totalAmount).coerceAtLeast(0L), status = "LUNAS")
         } else {
             tx.copy(paidAmount = newTotalPaid, changeAmount = 0L, status = "BELUM_LUNAS")
         }
@@ -99,6 +122,44 @@ interface AppDao {
         return paidId
     }
 
+    @Transaction
+    suspend fun processConsignmentReturn(
+        transactionId: Long,
+        updatedItems: List<TransactionItemEntity>,
+        productIdToReturn: Long,
+        returnQty: Int,
+        returnIsPcs: Boolean,
+        pcsPerUnitHint: Int?
+    ) {
+        val oldTx = getTransactionById(transactionId) ?: return
+        if (pcsPerUnitHint != null && pcsPerUnitHint > 1) {
+            getProductById(productIdToReturn)?.let { p ->
+                if (p.pcsPerUnit != pcsPerUnitHint) {
+                    val totalPcs = p.stock * p.pcsPerUnit.coerceAtLeast(1) + p.loosePcs
+                    upsertProduct(p.copy(pcsPerUnit = pcsPerUnitHint, stock = totalPcs / pcsPerUnitHint, loosePcs = totalPcs % pcsPerUnitHint))
+                }
+            }
+        }
+        addStockUnit(productIdToReturn, returnQty, returnIsPcs)
+        if (updatedItems.isEmpty()) {
+            deleteTransaction(oldTx)
+        } else {
+            deleteItemsByTransactionId(transactionId)
+            insertTransactionItems(updatedItems.map { it.copy(id = 0L, transactionId = transactionId) })
+            val newTotal = updatedItems.sumOf { it.subtotal }
+            val newPaid = oldTx.paidAmount.coerceAtMost(newTotal)
+            val newChange = (oldTx.paidAmount - newTotal).coerceAtLeast(0L)
+            updateTransaction(
+                oldTx.copy(
+                    totalAmount = newTotal,
+                    paidAmount = newPaid,
+                    changeAmount = oldTx.changeAmount + newChange,
+                    status = if (newPaid >= newTotal) "LUNAS" else "BELUM_LUNAS"
+                )
+            )
+        }
+    }
+
     @Delete
     suspend fun deleteTransaction(transaction: TransactionEntity)
 
@@ -108,7 +169,7 @@ interface AppDao {
     @Transaction
     suspend fun deleteTransactionWithOption(txWithItems: TransactionWithItems, restoreStock: Boolean) {
         if (restoreStock) {
-            for (item in txWithItems.items) addStock(item.productId, item.qty)
+            for (item in txWithItems.items) addStockUnit(item.productId, item.qty, item.isPcs)
         }
         deleteTransaction(txWithItems.transaction)
     }
@@ -123,15 +184,11 @@ interface AppDao {
         paidSplitItems: List<TransactionItemEntity> = emptyList()
     ): Pair<Long, Long?> {
         for (item in newCartItemsToDeduct) {
-            val updated = deductStock(item.productId, item.qty)
-            if (updated == 0) throw IllegalStateException("Stok '${item.productName}' tidak mencukupi!")
+            deductStockUnit(item.productId, item.qty, item.isPcs, item.productName)
         }
-        if (oldTransactionIdsToDelete.isNotEmpty()) {
-            deleteTransactionsByIds(oldTransactionIdsToDelete)
-        }
+        if (oldTransactionIdsToDelete.isNotEmpty()) deleteTransactionsByIds(oldTransactionIdsToDelete)
         val mainId = insertTransaction(newTransaction)
         insertTransactionItems(mergedItems.map { it.copy(id = 0L, transactionId = mainId) })
-
         var paidId: Long? = null
         if (paidSplitTransaction != null && paidSplitItems.isNotEmpty()) {
             paidId = insertTransaction(paidSplitTransaction)
@@ -171,6 +228,9 @@ interface AppDao {
     @Delete
     suspend fun deletePurchase(purchase: PurchaseEntity)
 
+    @Query("DELETE FROM purchases WHERE id IN (:ids)")
+    suspend fun deletePurchasesByIds(ids: List<Long>)
+
     @Transaction
     suspend fun deletePurchaseWithOption(purchaseWithItems: PurchaseWithItems, revertStock: Boolean) {
         if (revertStock) {
@@ -180,10 +240,16 @@ interface AppDao {
     }
 
     @Transaction
-    suspend fun checkoutPurchase(purchase: PurchaseEntity, items: List<PurchaseItemEntity>): Long {
-        for (item in items) addStock(item.productId, item.qty)
-        val pId = insertPurchase(purchase)
-        insertPurchaseItems(items.map { it.copy(purchaseId = pId) })
+    suspend fun checkoutPurchaseWithMerge(
+        newPurchase: PurchaseEntity,
+        mergedItems: List<PurchaseItemEntity>,
+        newItemsToAddStock: List<PurchaseItemEntity>,
+        oldPurchaseIdsToDelete: List<Long>
+    ): Long {
+        for (item in newItemsToAddStock) addStock(item.productId, item.qty)
+        if (oldPurchaseIdsToDelete.isNotEmpty()) deletePurchasesByIds(oldPurchaseIdsToDelete)
+        val pId = insertPurchase(newPurchase)
+        insertPurchaseItems(mergedItems.map { it.copy(id = 0L, purchaseId = pId) })
         return pId
     }
 }
