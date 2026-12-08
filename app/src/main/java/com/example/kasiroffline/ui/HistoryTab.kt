@@ -28,6 +28,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryTab(
     viewModel: PosViewModel,
@@ -35,10 +36,12 @@ fun HistoryTab(
     onMessage: (String) -> Unit
 ) {
     val transactions by viewModel.transactions.collectAsState()
+    val products by viewModel.products.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var filterUnpaidOnly by remember { mutableStateOf(false) }
     var txToDelete by remember { mutableStateOf<TransactionWithItems?>(null) }
     var txToPay by remember { mutableStateOf<TransactionWithItems?>(null) }
+    var txToReturn by remember { mutableStateOf<TransactionWithItems?>(null) }
 
     val displayed = remember(transactions, filterUnpaidOnly, searchQuery) {
         transactions.filter { txW ->
@@ -95,14 +98,28 @@ fun HistoryTab(
                                 if (remaining > 0L) Text("Sisa Tagihan: ${rupiah(remaining)}", color = Color.Red, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
                             Spacer(Modifier.height(8.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { onOpenPrintDialog(txWithItems) }) {
-                                    Icon(Icons.Default.Print, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Cetak")
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                OutlinedButton(onClick = { onOpenPrintDialog(txWithItems) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Icon(Icons.Default.Print, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Cetak", fontSize = 12.sp)
                                 }
-                                if (isUnpaid) Button(onClick = { txToPay = txWithItems }) { Text("Bayar") }
-                                Spacer(Modifier.weight(1f))
-                                OutlinedButton(onClick = { txToDelete = txWithItems }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)) {
-                                    Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Hapus")
+                                if (isUnpaid) {
+                                    Button(onClick = { txToPay = txWithItems }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                        Text("Bayar", fontSize = 12.sp)
+                                    }
+                                    FilledTonalButton(onClick = { txToReturn = txWithItems }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                        Text("Tarik", fontSize = 12.sp)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { txToDelete = txWithItems },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Hapus", fontSize = 12.sp)
                                 }
                             }
                         }
@@ -118,12 +135,23 @@ fun HistoryTab(
             onDismiss = { txToPay = null },
             onConfirmPay = { amount, selectedQtys ->
                 viewModel.payInstallmentWithItems(target, amount, selectedQtys) { newPaidNota, msg ->
-                    txToPay = null
-                    onMessage(msg)
+                    txToPay = null; onMessage(msg)
                     if (newPaidNota != null) onOpenPrintDialog(newPaidNota)
                 }
             },
             onError = onMessage
+        )
+    }
+
+    txToReturn?.let { target ->
+        ReturnConsignmentDialog(
+            txWithItems = target, products = products,
+            onDismiss = { txToReturn = null },
+            onConfirmReturn = { idx, qty, asPcs, perUnit ->
+                viewModel.returnConsignmentItem(target, idx, qty, asPcs, perUnit) { msg ->
+                    txToReturn = null; onMessage(msg)
+                }
+            }
         )
     }
 
@@ -166,8 +194,7 @@ fun PayHistoryDialog(
     val selectedQtys = remember(tx.id) { mutableStateMapOf<Int, Int>() }
 
     fun syncFromItems() {
-        val sum = txWithItems.items.mapIndexed { idx, item -> (selectedQtys[idx] ?: 0) * item.priceAtSale }.sum()
-        payInput = sum.toString()
+        payInput = txWithItems.items.mapIndexed { idx, item -> (selectedQtys[idx] ?: 0) * item.priceAtSale }.sum().toString()
     }
 
     val payLong = payInput.toLongOrNull() ?: 0L
@@ -195,7 +222,7 @@ fun PayHistoryDialog(
                         Row(modifier = Modifier.fillMaxWidth().border(1.dp, Color.LightGray, RoundedCornerShape(8.dp)).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = curQty > 0, onCheckedChange = { c -> selectedQtys[idx] = if (c) item.qty else 0; syncFromItems() })
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.productName, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                Text(item.productName + if (item.isPcs) " (pcs)" else "", fontWeight = FontWeight.Medium, fontSize = 13.sp)
                                 Text("${rupiah(item.priceAtSale)} (Maks ${item.qty})", fontSize = 11.sp, color = Color.Gray)
                             }
                             if (curQty > 0) {
@@ -225,8 +252,7 @@ fun PayHistoryDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    if (payLong >= remaining && payLong > 0L) "Status setelah bayar: LUNAS"
-                    else "Sisa tagihan setelah bayar: ${rupiah(newRem)}",
+                    if (payLong >= remaining && payLong > 0L) "Status setelah bayar: LUNAS" else "Sisa tagihan setelah bayar: ${rupiah(newRem)}",
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold
                 )
             }
