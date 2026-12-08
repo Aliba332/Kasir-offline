@@ -59,18 +59,33 @@ fun CashierTab(
         } else {
             LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filteredProducts, key = { it.id }) { product ->
-                    val cartItem = cart.find { it.product.id == product.id }
+                    var sellAsPcs by remember(product.id) { mutableStateOf(false) }
+                    val cartItem = cart.find { it.product.id == product.id && it.isPcs == sellAsPcs }
                     val inCartQty = cartItem?.qty ?: 0
-                    val activePrice = cartItem?.unitPrice ?: product.price
+                    val activePrice = cartItem?.unitPrice ?: viewModel.defaultPriceForMode(product, sellAsPcs)
+                    val totalPcs = product.stock * product.pcsPerUnit.coerceAtLeast(1) + product.loosePcs
+                    val canSellThisMode = if (sellAsPcs) totalPcs > 0 else product.stock > 0
 
-                    var qtyText by remember(product.id, inCartQty) { mutableStateOf(if (inCartQty > 0) inCartQty.toString() else "") }
-                    var priceText by remember(product.id, product.price, cartItem != null) { mutableStateOf(activePrice.toString()) }
+                    var qtyText by remember(product.id, sellAsPcs, inCartQty) { mutableStateOf(if (inCartQty > 0) inCartQty.toString() else "") }
+                    var priceText by remember(product.id, product.price, sellAsPcs, cartItem != null) { mutableStateOf(activePrice.toString()) }
+
+                    val stockLabel = buildString {
+                        append("Stok: ${product.stock} ${product.unit}")
+                        if (product.loosePcs > 0) append(" + ${product.loosePcs} pcs")
+                    }
 
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(product.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                                Text("Stok: ${product.stock} ${product.unit}", fontSize = 12.sp, color = if (product.stock <= 3) Color.Red else Color.Gray)
+                                Text(stockLabel, fontSize = 12.sp, color = if (totalPcs <= 3) Color.Red else Color.Gray)
+                            }
+                            if (product.pcsPerUnit > 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Jual per:", fontSize = 11.sp, color = Color.Gray)
+                                    FilterChip(selected = !sellAsPcs, onClick = { sellAsPcs = false }, label = { Text("${product.unit} (@${product.pcsPerUnit})", fontSize = 11.sp) })
+                                    FilterChip(selected = sellAsPcs, onClick = { sellAsPcs = true }, label = { Text("pcs", fontSize = 11.sp) })
+                                }
                             }
                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -81,7 +96,7 @@ fun CashierTab(
                                             onValueChange = { raw ->
                                                 val digits = raw.filter { it.isDigit() }
                                                 priceText = digits
-                                                if (inCartQty > 0) viewModel.setCartUnitPrice(product.id, digits.toLongOrNull() ?: 0L)
+                                                if (inCartQty > 0) viewModel.setCartUnitPrice(product.id, digits.toLongOrNull() ?: 0L, sellAsPcs)
                                             },
                                             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                             textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary),
@@ -91,7 +106,7 @@ fun CashierTab(
                                 }
                                 if (inCartQty > 0) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = { viewModel.decrementCart(product.id) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.RemoveCircleOutline, "Kurang") }
+                                        IconButton(onClick = { viewModel.decrementCart(product.id, sellAsPcs) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.RemoveCircleOutline, "Kurang") }
                                         Box(modifier = Modifier.width(54.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)).padding(vertical = 6.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
                                             BasicTextField(
                                                 value = qtyText,
@@ -99,18 +114,18 @@ fun CashierTab(
                                                     val digits = raw.filter { it.isDigit() }
                                                     qtyText = digits
                                                     val num = digits.toIntOrNull()
-                                                    if (num != null && num > 0) viewModel.setCartQuantity(product, num)?.let(onMessage)
+                                                    if (num != null && num > 0) viewModel.setCartQuantity(product, num, sellAsPcs)?.let(onMessage)
                                                 },
                                                 singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                                 textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface),
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
-                                        IconButton(onClick = { viewModel.addToCart(product, priceText.toLongOrNull())?.let(onMessage) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.AddCircleOutline, "Tambah") }
+                                        IconButton(onClick = { viewModel.addToCart(product, priceText.toLongOrNull(), sellAsPcs)?.let(onMessage) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.AddCircleOutline, "Tambah") }
                                     }
                                 } else {
-                                    FilledTonalButton(onClick = { viewModel.addToCart(product, priceText.toLongOrNull())?.let(onMessage) }, enabled = product.stock > 0) {
-                                        Text(if (product.stock > 0) "+ Keranjang" else "Habis")
+                                    FilledTonalButton(onClick = { viewModel.addToCart(product, priceText.toLongOrNull(), sellAsPcs)?.let(onMessage) }, enabled = canSellThisMode) {
+                                        Text(if (canSellThisMode) "+ Keranjang" else "Habis")
                                     }
                                 }
                             }
