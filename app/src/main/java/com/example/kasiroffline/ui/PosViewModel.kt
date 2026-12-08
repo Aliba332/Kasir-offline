@@ -65,18 +65,12 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _paperSize = MutableStateFlow(loadPaperSize())
     val paperSize: StateFlow<ThermalPaperSize> = _paperSize.asStateFlow()
-
     private val _pairedPrinters = MutableStateFlow<List<BluetoothDevice>>(emptyList())
     val pairedPrinters: StateFlow<List<BluetoothDevice>> = _pairedPrinters.asStateFlow()
-
     private val _selectedPrinter = MutableStateFlow<BluetoothDevice?>(null)
     val selectedPrinter: StateFlow<BluetoothDevice?> = _selectedPrinter.asStateFlow()
 
-    // --- PRINTER THERMAL ---
-    fun setPaperSize(size: ThermalPaperSize) {
-        _paperSize.value = size
-        prefs.edit().putString("paper_size", size.name).apply()
-    }
+    fun setPaperSize(size: ThermalPaperSize) { _paperSize.value = size; prefs.edit().putString("paper_size", size.name).apply() }
 
     fun refreshPrinters() {
         val list = ThermalPrinterHelper.getPairedPrinters(getApplication())
@@ -84,23 +78,17 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         if (_selectedPrinter.value == null && list.isNotEmpty()) _selectedPrinter.value = list.first()
     }
 
-    fun selectPrinter(device: BluetoothDevice) {
-        _selectedPrinter.value = device
-    }
+    fun selectPrinter(device: BluetoothDevice) { _selectedPrinter.value = device }
 
     fun printNota(draft: NotaDraft, useSolidLineGraphic: Boolean, onResult: (Boolean, String) -> Unit) {
         val printer = _selectedPrinter.value ?: return onResult(false, "Pilih printer Bluetooth terlebih dahulu")
         viewModelScope.launch {
-            val res = if (useSolidLineGraphic) {
-                ThermalPrinterHelper.printNotaBitmap(getApplication(), printer, draft, _paperSize.value)
-            } else {
-                ThermalPrinterHelper.printNotaPlainText(getApplication(), printer, draft, _paperSize.value)
-            }
+            val res = if (useSolidLineGraphic) ThermalPrinterHelper.printNotaBitmap(getApplication(), printer, draft, _paperSize.value)
+            else ThermalPrinterHelper.printNotaPlainText(getApplication(), printer, draft, _paperSize.value)
             res.onSuccess { onResult(true, it) }.onFailure { onResult(false, "Gagal cetak: ${it.message}") }
         }
     }
 
-    // --- AKTIVASI & PENGATURAN ---
     private fun getOrCreateDeviceCode(): String {
         val saved = activationPrefs.getString("device_code", null)
         if (!saved.isNullOrBlank() && saved.length == 8) return saved
@@ -113,13 +101,10 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tryActivate(inputCode: String): Boolean {
         val raw = "${_deviceCode.value}-RAHASIA_SUPER_AMAN_2026"
-        val hex = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02X".format(it) }
+        val hex = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8)).joinToString("") { "%02X".format(it) }
         val expected = "${hex.substring(0, 4)}-${hex.substring(4, 8)}"
         return if (inputCode.trim().uppercase() == expected) {
-            activationPrefs.edit().putBoolean("app_activated", true).apply()
-            _isActivated.value = true
-            true
+            activationPrefs.edit().putBoolean("app_activated", true).apply(); _isActivated.value = true; true
         } else false
     }
 
@@ -134,26 +119,16 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         footerText = prefs.getString("footer_text", "Terima Kasih") ?: "Terima Kasih"
     )
 
-    private fun loadPaperSize(): ThermalPaperSize {
-        val saved = prefs.getString("paper_size", ThermalPaperSize.MM_50.name)
-        return ThermalPaperSize.entries.find { it.name == saved } ?: ThermalPaperSize.MM_50
-    }
+    private fun loadPaperSize() = ThermalPaperSize.entries.find { it.name == prefs.getString("paper_size", ThermalPaperSize.MM_50.name) } ?: ThermalPaperSize.MM_50
 
     fun saveStoreSettings(settings: StoreSettings) {
         _storeSettings.value = settings
-        prefs.edit()
-            .putString("store_name", settings.storeName.trim())
-            .putString("owner_name", settings.ownerName.trim())
-            .putString("owner_phone", settings.ownerPhone.trim())
-            .putString("store_address", settings.storeAddress.trim())
-            .putString("receipt_title", settings.receiptTitle.trim())
-            .putBoolean("show_paraf", settings.showParaf)
-            .putString("paraf_label", settings.parafLabel.trim())
-            .putString("footer_text", settings.footerText.trim())
-            .apply()
+        prefs.edit().putString("store_name", settings.storeName.trim()).putString("owner_name", settings.ownerName.trim())
+            .putString("owner_phone", settings.ownerPhone.trim()).putString("store_address", settings.storeAddress.trim())
+            .putString("receipt_title", settings.receiptTitle.trim()).putBoolean("show_paraf", settings.showParaf)
+            .putString("paraf_label", settings.parafLabel.trim()).putString("footer_text", settings.footerText.trim()).apply()
     }
 
-    // --- KERANJANG PENJUALAN ---
     fun addToCart(product: ProductEntity, customPrice: Long? = null): String? {
         if (product.stock <= 0) return "Stok ${product.name} habis!"
         val list = _cart.value.toMutableList()
@@ -172,24 +147,16 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun setCartUnitPrice(productId: Long, price: Long) {
         val list = _cart.value.toMutableList()
         val idx = list.indexOfFirst { it.product.id == productId }
-        if (idx >= 0) {
-            list[idx] = list[idx].copy(unitPrice = price.coerceAtLeast(0L))
-            _cart.value = list
-        }
+        if (idx >= 0) { list[idx] = list[idx].copy(unitPrice = price.coerceAtLeast(0L)); _cart.value = list }
     }
 
     fun setCartQuantity(product: ProductEntity, qty: Int): String? {
         val list = _cart.value.toMutableList()
         val idx = list.indexOfFirst { it.product.id == product.id }
-        if (qty <= 0) {
-            if (idx >= 0) list.removeAt(idx)
-            _cart.value = list
-            return null
-        }
+        if (qty <= 0) { if (idx >= 0) list.removeAt(idx); _cart.value = list; return null }
         if (product.stock <= 0) return "Stok ${product.name} habis!"
         val clamped = qty.coerceAtMost(product.stock)
-        if (idx >= 0) list[idx] = list[idx].copy(product = product, qty = clamped)
-        else list.add(CartItem(product, clamped, product.price))
+        if (idx >= 0) list[idx] = list[idx].copy(product = product, qty = clamped) else list.add(CartItem(product, clamped, product.price))
         _cart.value = list
         return if (qty > product.stock) "Maksimal stok ${product.name} tersisa ${product.stock} ${product.unit}" else null
     }
@@ -197,15 +164,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun decrementCart(productId: Long) {
         val list = _cart.value.toMutableList()
         val idx = list.indexOfFirst { it.product.id == productId }
-        if (idx >= 0) {
-            if (list[idx].qty > 1) list[idx] = list[idx].copy(qty = list[idx].qty - 1) else list.removeAt(idx)
-            _cart.value = list
-        }
+        if (idx >= 0) { if (list[idx].qty > 1) list[idx] = list[idx].copy(qty = list[idx].qty - 1) else list.removeAt(idx); _cart.value = list }
     }
 
     fun clearCart() { _cart.value = emptyList() }
 
-    // --- KERANJANG PEMBELIAN ---
     fun addToPurchaseCart(product: ProductEntity) {
         val list = _purchaseCart.value.toMutableList()
         val idx = list.indexOfFirst { it.product.id == product.id }
@@ -217,73 +180,108 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun setPurchaseCartQuantity(product: ProductEntity, qty: Int) {
         val list = _purchaseCart.value.toMutableList()
         val idx = list.indexOfFirst { it.product.id == product.id }
-        if (qty <= 0) {
-            if (idx >= 0) list.removeAt(idx)
-        } else if (idx >= 0) {
-            list[idx] = list[idx].copy(product = product, qty = qty)
-        } else {
-            list.add(PurchaseCartItem(product, qty, if (product.buyPrice > 0L) product.buyPrice else product.price))
-        }
+        if (qty <= 0) { if (idx >= 0) list.removeAt(idx) }
+        else if (idx >= 0) list[idx] = list[idx].copy(product = product, qty = qty)
+        else list.add(PurchaseCartItem(product, qty, if (product.buyPrice > 0L) product.buyPrice else product.price))
         _purchaseCart.value = list
     }
 
     fun setPurchaseCartUnitPrice(productId: Long, price: Long) {
         val list = _purchaseCart.value.toMutableList()
         val idx = list.indexOfFirst { it.product.id == productId }
-        if (idx >= 0) {
-            list[idx] = list[idx].copy(unitPrice = price.coerceAtLeast(0L))
-            _purchaseCart.value = list
-        }
+        if (idx >= 0) { list[idx] = list[idx].copy(unitPrice = price.coerceAtLeast(0L)); _purchaseCart.value = list }
     }
 
     fun decrementPurchaseCart(productId: Long) {
         val list = _purchaseCart.value.toMutableList()
         val idx = list.indexOfFirst { it.product.id == productId }
-        if (idx >= 0) {
-            if (list[idx].qty > 1) list[idx] = list[idx].copy(qty = list[idx].qty - 1) else list.removeAt(idx)
-            _purchaseCart.value = list
-        }
+        if (idx >= 0) { if (list[idx].qty > 1) list[idx] = list[idx].copy(qty = list[idx].qty - 1) else list.removeAt(idx); _purchaseCart.value = list }
     }
 
     fun clearPurchaseCart() { _purchaseCart.value = emptyList() }
 
-    // --- CHECKOUT PENJUALAN & PEMBELIAN ---
-    fun checkout(customer: CustomerEntity?, paymentMethod: PaymentMethod, paidAmount: Long, onSuccess: (TransactionWithItems) -> Unit, onError: (String) -> Unit) {
+    fun buildMergedItems(cartItems: List<CartItem>, oldUnpaid: List<TransactionWithItems>, includeOld: Boolean): List<TransactionItemEntity> {
+        val raw = mutableListOf<TransactionItemEntity>()
+        if (includeOld) oldUnpaid.forEach { raw.addAll(it.items) }
+        cartItems.forEach {
+            raw.add(TransactionItemEntity(productId = it.product.id, productName = it.product.name, qty = it.qty, priceAtSale = it.unitPrice, subtotal = it.subtotal))
+        }
+        val grouped = linkedMapOf<Pair<String, Long>, TransactionItemEntity>()
+        for (item in raw) {
+            val key = item.productName.trim().lowercase() to item.priceAtSale
+            val ex = grouped[key]
+            if (ex != null) {
+                val q = ex.qty + item.qty
+                grouped[key] = ex.copy(qty = q, subtotal = q * ex.priceAtSale)
+            } else {
+                grouped[key] = item.copy(id = 0L, transactionId = 0L)
+            }
+        }
+        return grouped.values.toList()
+    }
+
+    fun checkout(
+        customer: CustomerEntity?,
+        paymentMethod: PaymentMethod,
+        paidToday: Long,
+        mergeOldUnpaid: Boolean = false,
+        onSuccess: (TransactionWithItems) -> Unit,
+        onError: (String) -> Unit
+    ) {
         val cur = _cart.value
         if (cur.isEmpty()) return onError("Keranjang masih kosong")
-        if ((paymentMethod != PaymentMethod.TUNAI) && customer == null) return onError("Wajib memilih nama penerima / pelanggan!")
-        val total = cur.sumOf { it.subtotal }
-        if (paymentMethod == PaymentMethod.TUNAI && paidAmount < total) return onError("Nominal tunai kurang dari total belanja!")
-        if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN && (paidAmount <= 0L || paidAmount >= total)) {
-            return onError("Nominal bayar sebagian harus > Rp 0 dan < total belanja!")
+        if (paymentMethod != PaymentMethod.TUNAI && customer == null) return onError("Wajib memilih nama penerima / pelanggan!")
+
+        val oldUnpaid = if (mergeOldUnpaid && customer != null) {
+            transactions.value.filter { it.transaction.customerId == customer.id && it.transaction.status == "BELUM_LUNAS" }
+        } else emptyList()
+
+        val oldPaidTotal = oldUnpaid.sumOf { it.transaction.paidAmount.coerceAtMost(it.transaction.totalAmount) }
+        val mergedItems = buildMergedItems(cur, oldUnpaid, mergeOldUnpaid && oldUnpaid.isNotEmpty())
+        val totalAll = mergedItems.sumOf { it.subtotal }
+        val remainingDue = (totalAll - oldPaidTotal).coerceAtLeast(0L)
+
+        if (paymentMethod == PaymentMethod.TUNAI && paidToday < remainingDue) return onError("Nominal tunai kurang dari total tagihan!")
+        if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN) {
+            if (paidToday <= 0L) return onError("Pilih produk atau masukkan nominal bayar sebagian!")
+            if (paidToday >= remainingDue) return onError("Nominal bayar sudah mencapai total tagihan, silakan pilih Tunai.")
         }
+
         val now = System.currentTimeMillis()
         val inv = "INV-" + SimpleDateFormat("yyMMddHHmmss", Locale.getDefault()).format(Date(now))
+        val newCartEntities = cur.map { TransactionItemEntity(productId = it.product.id, productName = it.product.name, qty = it.qty, priceAtSale = it.unitPrice, subtotal = it.subtotal) }
+        val actualPaid = when (paymentMethod) {
+            PaymentMethod.TUNAI -> oldPaidTotal + paidToday
+            PaymentMethod.BAYAR_SEBAGIAN -> oldPaidTotal + paidToday
+            PaymentMethod.BAYAR_NANTI -> oldPaidTotal
+        }
+        val change = if (paymentMethod == PaymentMethod.TUNAI) (paidToday - remainingDue).coerceAtLeast(0L) else 0L
+        val statusStr = if (paymentMethod == PaymentMethod.TUNAI) "LUNAS" else "BELUM_LUNAS"
+
         val tx = TransactionEntity(
             invoiceNumber = inv, customerId = customer?.id, customerName = customer?.name ?: "Pelanggan Umum",
-            totalAmount = total, paidAmount = if (paymentMethod == PaymentMethod.BAYAR_NANTI) 0L else paidAmount,
-            changeAmount = if (paymentMethod == PaymentMethod.TUNAI) (paidAmount - total).coerceAtLeast(0L) else 0L,
-            paymentMethod = paymentMethod.name, status = if (paymentMethod == PaymentMethod.TUNAI) "LUNAS" else "BELUM_LUNAS", createdAt = now
+            totalAmount = totalAll, paidAmount = actualPaid, changeAmount = change,
+            paymentMethod = paymentMethod.name, status = statusStr, createdAt = now
         )
-        val items = cur.map { TransactionItemEntity(productId = it.product.id, productName = it.product.name, qty = it.qty, priceAtSale = it.unitPrice, subtotal = it.subtotal) }
+
         viewModelScope.launch {
             try {
-                val id = dao.checkoutTransaction(tx, items)
+                val id = dao.checkoutTransactionWithMerge(tx, mergedItems, newCartEntities, oldUnpaid.map { it.transaction.id })
                 _cart.value = emptyList()
-                onSuccess(TransactionWithItems(tx.copy(id = id), items.map { it.copy(transactionId = id) }))
-            } catch (e: Exception) { onError(e.message ?: "Gagal menyimpan transaksi") }
+                onSuccess(TransactionWithItems(tx.copy(id = id), mergedItems.map { it.copy(transactionId = id) }))
+            } catch (e: Exception) {
+                onError(e.message ?: "Gagal menyimpan transaksi")
+            }
         }
     }
 
     fun checkoutPurchase(supplier: SupplierEntity?, paymentMethod: PaymentMethod, paidAmount: Long, onSuccess: (PurchaseWithItems) -> Unit, onError: (String) -> Unit) {
         val cur = _purchaseCart.value
         if (cur.isEmpty()) return onError("Daftar pembelian masih kosong")
-        if ((paymentMethod != PaymentMethod.TUNAI) && supplier == null) return onError("Wajib memilih pemasok!")
+        if (paymentMethod != PaymentMethod.TUNAI && supplier == null) return onError("Wajib memilih pemasok!")
         val total = cur.sumOf { it.subtotal }
         if (paymentMethod == PaymentMethod.TUNAI && paidAmount < total) return onError("Nominal tunai kurang dari total pembelian!")
-        if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN && (paidAmount <= 0L || paidAmount >= total)) {
-            return onError("Nominal bayar sebagian harus > Rp 0 dan < total pembelian!")
-        }
+        if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN && (paidAmount <= 0L || paidAmount >= total)) return onError("Nominal bayar sebagian harus > Rp 0 dan < total pembelian!")
         val now = System.currentTimeMillis()
         val inv = "BL-" + SimpleDateFormat("yyMMddHHmmss", Locale.getDefault()).format(Date(now))
         val p = PurchaseEntity(
@@ -302,7 +300,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- CRUD & CICILAN ---
     fun payInstallment(txId: Long, additionalPaid: Long) { if (additionalPaid > 0L) viewModelScope.launch { dao.addPartialPayment(txId, additionalPaid) } }
     fun deleteTransaction(txWithItems: TransactionWithItems, restoreStock: Boolean) { viewModelScope.launch { dao.deleteTransactionWithOption(txWithItems, restoreStock) } }
     fun payPurchaseInstallment(purchaseId: Long, additionalPaid: Long) { if (additionalPaid > 0L) viewModelScope.launch { dao.addPurchasePayment(purchaseId, additionalPaid) } }
