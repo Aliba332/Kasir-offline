@@ -1,10 +1,12 @@
 package com.example.kasiroffline.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kasiroffline.data.ProductEntity
+import com.example.kasiroffline.data.PurchaseWithItems
 import com.example.kasiroffline.data.SupplierEntity
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -28,18 +31,34 @@ fun PurchaseCheckoutDialog(
     cartItems: List<PurchaseCartItem>,
     total: Long,
     suppliers: List<SupplierEntity>,
+    allPurchases: List<PurchaseWithItems>,
     onUpdateUnitPrice: (Long, Long) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (SupplierEntity?, PaymentMethod, Long) -> Unit
+    onConfirm: (SupplierEntity?, PaymentMethod, Long, Boolean) -> Unit
 ) {
     var selectedMethod by remember { mutableStateOf(PaymentMethod.TUNAI) }
     var selectedSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
-    var paidInput by remember(total) { mutableStateOf(if (selectedMethod == PaymentMethod.TUNAI) total.toString() else "") }
+    var mergeOldUnpaid by remember { mutableStateOf(true) }
     var showSupplierPicker by remember { mutableStateOf(false) }
 
+    val oldUnpaid = remember(selectedSupplier, allPurchases) {
+        val s = selectedSupplier ?: return@remember emptyList()
+        allPurchases.filter { it.purchase.supplierId == s.id && it.purchase.status == "BELUM_LUNAS" }
+    }
+    val hasOldUnpaid = oldUnpaid.isNotEmpty()
+    val useMerge = hasOldUnpaid && mergeOldUnpaid
+    val oldTotalAll = remember(oldUnpaid, useMerge) { if (!useMerge) 0L else oldUnpaid.sumOf { it.purchase.totalAmount } }
+    val oldPaidTotal = remember(oldUnpaid, useMerge) { if (!useMerge) 0L else oldUnpaid.sumOf { it.purchase.paidAmount.coerceAtMost(it.purchase.totalAmount) } }
+    val combinedTotal = total + oldTotalAll
+    val remainingDue = (combinedTotal - oldPaidTotal).coerceAtLeast(0L)
+
+    var paidInput by remember(remainingDue, selectedMethod) {
+        mutableStateOf(if (selectedMethod == PaymentMethod.TUNAI) remainingDue.toString() else "")
+    }
+
     val paidLong = paidInput.toLongOrNull() ?: 0L
-    val change = (paidLong - total).coerceAtLeast(0L)
-    val remaining = (total - paidLong).coerceAtLeast(0L)
+    val change = (paidLong - remainingDue).coerceAtLeast(0L)
+    val remainingAfter = (remainingDue - paidLong).coerceAtLeast(0L)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -54,29 +73,43 @@ fun PurchaseCheckoutDialog(
                         OutlinedTextField(
                             value = priceTxt,
                             onValueChange = { raw ->
-                                val d = raw.filter { it.isDigit() }
-                                priceTxt = d
+                                val d = raw.filter { it.isDigit() }; priceTxt = d
                                 onUpdateUnitPrice(item.product.id, d.toLongOrNull() ?: 0L)
                             },
-                            label = { Text("Harga Beli") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.width(120.dp)
+                            label = { Text("Harga Beli") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true, modifier = Modifier.width(120.dp)
                         )
                     }
                 }
                 HorizontalDivider()
-                Text("Total Pembelian: ${rupiah(total)}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text("Metode Pembayaran:", fontWeight = FontWeight.Medium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilterChip(selected = selectedMethod == PaymentMethod.TUNAI, onClick = { selectedMethod = PaymentMethod.TUNAI; paidInput = total.toString() }, label = { Text("Tunai") })
-                    FilterChip(selected = selectedMethod == PaymentMethod.BAYAR_SEBAGIAN, onClick = { selectedMethod = PaymentMethod.BAYAR_SEBAGIAN; if ((paidInput.toLongOrNull() ?: 0L) >= total) paidInput = "" }, label = { Text("Bayar Sebagian") })
-                    FilterChip(selected = selectedMethod == PaymentMethod.BAYAR_NANTI, onClick = { selectedMethod = PaymentMethod.BAYAR_NANTI }, label = { Text("Bayar Nanti") })
-                }
+
                 OutlinedButton(onClick = { showSupplierPicker = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Store, null); Spacer(Modifier.width(8.dp))
                     Text(selectedSupplier?.name ?: if (selectedMethod == PaymentMethod.TUNAI) "Pemasok Umum (Opsional)" else "Pilih Pemasok (Wajib)")
                 }
+
+                if (hasOldUnpaid) {
+                    val oldRem = oldUnpaid.sumOf { (it.purchase.totalAmount - it.purchase.paidAmount).coerceAtLeast(0L) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                            .clickable { mergeOldUnpaid = !mergeOldUnpaid }.padding(6.dp)
+                    ) {
+                        Checkbox(checked = mergeOldUnpaid, onCheckedChange = { mergeOldUnpaid = it })
+                        Text("Satukan ${oldUnpaid.size} nota pembelian lama belum lunas (Sisa ${rupiah(oldRem)}) ke nota baru", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Text("Pembelian Baru: ${rupiah(total)}", fontSize = 13.sp)
+                if (useMerge) Text("Total Gabungan: ${rupiah(combinedTotal)} (Sudah bayar lama: ${rupiah(oldPaidTotal)})", fontSize = 12.sp, color = Color.Gray)
+                Text("Total Tagihan: ${rupiah(remainingDue)}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(selected = selectedMethod == PaymentMethod.TUNAI, onClick = { selectedMethod = PaymentMethod.TUNAI; paidInput = remainingDue.toString() }, label = { Text("Tunai") })
+                    FilterChip(selected = selectedMethod == PaymentMethod.BAYAR_SEBAGIAN, onClick = { selectedMethod = PaymentMethod.BAYAR_SEBAGIAN; if ((paidInput.toLongOrNull() ?: 0L) >= remainingDue) paidInput = "" }, label = { Text("Bayar Sebagian") })
+                    FilterChip(selected = selectedMethod == PaymentMethod.BAYAR_NANTI, onClick = { selectedMethod = PaymentMethod.BAYAR_NANTI }, label = { Text("Bayar Nanti") })
+                }
+
                 when (selectedMethod) {
                     PaymentMethod.TUNAI -> {
                         OutlinedTextField(value = paidInput, onValueChange = { paidInput = it.filter { c -> c.isDigit() } }, label = { Text("Uang Keluar / Dibayar (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -84,13 +117,13 @@ fun PurchaseCheckoutDialog(
                     }
                     PaymentMethod.BAYAR_SEBAGIAN -> {
                         OutlinedTextField(value = paidInput, onValueChange = { paidInput = it.filter { c -> c.isDigit() } }, label = { Text("Nominal Bayar Sebagian / DP (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Text("Sisa Utang: ${rupiah(remaining)}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                        Text("Sisa Utang: ${rupiah(remainingAfter)}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
                     }
-                    PaymentMethod.BAYAR_NANTI -> Text("Pembelian ini dicatat sebagai Utang (BELUM LUNAS) ke pemasok terpilih.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    PaymentMethod.BAYAR_NANTI -> Text("Dicatat sebagai Utang (BELUM LUNAS) ke pemasok terpilih.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 }
             }
         },
-        confirmButton = { Button(onClick = { onConfirm(selectedSupplier, selectedMethod, paidLong) }) { Text("Simpan & Cetak") } },
+        confirmButton = { Button(onClick = { onConfirm(selectedSupplier, selectedMethod, paidLong, useMerge) }) { Text("Simpan & Cetak") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
 
@@ -124,7 +157,7 @@ fun PurchaseCheckoutDialog(
 fun ProductFormDialog(
     initial: ProductEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, Long, Long, Int, String, Boolean) -> Unit
+    onSave: (String, Long, Long, Int, String, Int, Int, Boolean) -> Unit
 ) {
     val initialBuy = if (initial != null) { if (initial.buyPrice > 0L) initial.buyPrice else initial.price } else null
     var name by remember { mutableStateOf(initial?.name ?: "") }
@@ -132,6 +165,8 @@ fun ProductFormDialog(
     var sellPrice by remember { mutableStateOf(initial?.price?.toString() ?: "") }
     var stock by remember { mutableStateOf(initial?.stock?.toString() ?: "0") }
     var unit by remember { mutableStateOf(initial?.unit ?: "pcs") }
+    var pcsPerUnit by remember { mutableStateOf((initial?.pcsPerUnit ?: 1).toString()) }
+    var loosePcs by remember { mutableStateOf((initial?.loosePcs ?: 0).toString()) }
     var recordAsPurchase by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -142,8 +177,14 @@ fun ProductFormDialog(
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Barang") }, singleLine = true)
                 OutlinedTextField(value = buyPrice, onValueChange = { buyPrice = it.filter { c -> c.isDigit() } }, label = { Text("Harga Beli (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it.filter { c -> c.isDigit() } }, label = { Text("Harga Jual (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                OutlinedTextField(value = stock, onValueChange = { stock = it.filter { c -> c.isDigit() } }, label = { Text("Jumlah / Stok Saat Ini") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Satuan (pcs/kg/dus)") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = stock, onValueChange = { stock = it.filter { c -> c.isDigit() } }, label = { Text("Stok (${unit.ifBlank { "pcs" }})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Satuan (dus/pcs)") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = pcsPerUnit, onValueChange = { pcsPerUnit = it.filter { c -> c.isDigit() } }, label = { Text("Isi/Satuan (pcs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = loosePcs, onValueChange = { loosePcs = it.filter { c -> c.isDigit() } }, label = { Text("Stok Ecer (pcs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
                 if (initial == null) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { recordAsPurchase = !recordAsPurchase }) {
                         Checkbox(checked = recordAsPurchase, onCheckedChange = { recordAsPurchase = it })
@@ -157,7 +198,9 @@ fun ProductFormDialog(
                 val bPrice = buyPrice.toLongOrNull() ?: 0L
                 val sPrice = sellPrice.toLongOrNull() ?: bPrice
                 val s = stock.toIntOrNull() ?: 0
-                if (name.isNotBlank()) onSave(name, bPrice, sPrice, s, unit, recordAsPurchase)
+                val per = (pcsPerUnit.toIntOrNull() ?: 1).coerceAtLeast(1)
+                val loose = (loosePcs.toIntOrNull() ?: 0).coerceAtLeast(0)
+                if (name.isNotBlank()) onSave(name, bPrice, sPrice, s, unit, per, loose, recordAsPurchase)
             }) { Text("Simpan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
