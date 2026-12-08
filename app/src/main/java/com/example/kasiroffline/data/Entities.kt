@@ -15,7 +15,9 @@ data class ProductEntity(
     val price: Long,
     val stock: Int,
     val unit: String = "pcs",
-    @ColumnInfo(defaultValue = "0") val buyPrice: Long = 0L
+    @ColumnInfo(defaultValue = "0") val buyPrice: Long = 0L,
+    @ColumnInfo(defaultValue = "1") val pcsPerUnit: Int = 1,
+    @ColumnInfo(defaultValue = "0") val loosePcs: Int = 0
 )
 
 @Entity(tableName = "customers")
@@ -59,7 +61,8 @@ data class TransactionItemEntity(
     val productName: String,
     val qty: Int,
     val priceAtSale: Long,
-    val subtotal: Long
+    val subtotal: Long,
+    @ColumnInfo(defaultValue = "0") val isPcs: Boolean = false
 )
 
 data class TransactionWithItems(
