@@ -140,6 +140,11 @@ fun StockTab(
                             val inBuyQty = purchaseCart.find { it.product.id == item.id }?.qty ?: 0
                             var qtyText by remember(item.id, inBuyQty) { mutableStateOf(if (inBuyQty > 0) inBuyQty.toString() else "") }
                             val shownBuyPrice = if (item.buyPrice > 0L) item.buyPrice else item.price
+                            val stockTxt = buildString {
+                                append("${item.stock} ${item.unit}")
+                                if (item.loosePcs > 0) append(" + ${item.loosePcs} pcs")
+                                if (item.pcsPerUnit > 1) append(" (@${item.pcsPerUnit} pcs)")
+                            }
 
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(12.dp)) {
@@ -147,7 +152,7 @@ fun StockTab(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(item.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                             Text("Beli: ${rupiah(shownBuyPrice)} | Jual: ${rupiah(item.price)} / ${item.unit}", fontSize = 12.sp)
-                                            Text("Sisa Stok: ${item.stock} ${item.unit}", fontWeight = FontWeight.Medium)
+                                            Text("Sisa Stok: $stockTxt", fontWeight = FontWeight.Medium)
                                         }
                                         IconButton(onClick = { editingProduct = item; showProductForm = true }) { Icon(Icons.Default.Edit, "Edit") }
                                         IconButton(onClick = { viewModel.deleteProduct(item) }) { Icon(Icons.Default.Delete, "Hapus", tint = Color.Red) }
@@ -230,8 +235,8 @@ fun StockTab(
         ProductFormDialog(
             initial = editingProduct,
             onDismiss = { showProductForm = false },
-            onSave = { name, buyPrice, sellPrice, stock, unit, recordAsPurchase ->
-                viewModel.saveProductAndMaybeBuy(editingProduct?.id, name, buyPrice, sellPrice, stock, unit, recordAsPurchase) { showPurchaseCheckout = true }
+            onSave = { name, buyPrice, sellPrice, stock, unit, pcsPerUnit, loosePcs, recordAsPurchase ->
+                viewModel.saveProductAndMaybeBuy(editingProduct?.id, name, buyPrice, sellPrice, stock, unit, pcsPerUnit, loosePcs, recordAsPurchase) { showPurchaseCheckout = true }
                 showProductForm = false
             }
         )
@@ -239,11 +244,11 @@ fun StockTab(
 
     if (showPurchaseCheckout) {
         PurchaseCheckoutDialog(
-            cartItems = purchaseCart, total = purchaseCartTotal, suppliers = suppliers,
+            cartItems = purchaseCart, total = purchaseCartTotal, suppliers = suppliers, allPurchases = purchases,
             onUpdateUnitPrice = { pid, price -> viewModel.setPurchaseCartUnitPrice(pid, price) },
             onDismiss = { showPurchaseCheckout = false },
-            onConfirm = { supplier, method, paidAmount ->
-                viewModel.checkoutPurchase(supplier, method, paidAmount,
+            onConfirm = { supplier, method, paidAmount, mergeOld ->
+                viewModel.checkoutPurchase(supplier, method, paidAmount, mergeOld,
                     onSuccess = { saved -> showPurchaseCheckout = false; onMessage("Pembelian ${saved.purchase.invoiceNumber} disimpan & stok ditambah!"); onOpenPrintPurchase(saved) },
                     onError = onMessage
                 )
