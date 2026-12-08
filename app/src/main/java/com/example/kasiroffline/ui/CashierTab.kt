@@ -36,6 +36,7 @@ fun CashierTab(
 
     var searchQuery by remember { mutableStateOf("") }
     var showCheckoutDialog by remember { mutableStateOf(false) }
+    var splitResultPair by remember { mutableStateOf<Pair<TransactionWithItems, TransactionWithItems>?>(null) }
 
     val filteredProducts = remember(products, searchQuery) {
         if (searchQuery.isBlank()) products else products.filter { it.name.contains(searchQuery, ignoreCase = true) }
@@ -45,12 +46,10 @@ fun CashierTab(
         SalesSummaryCard(transactions = transactions)
 
         OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
+            value = searchQuery, onValueChange = { searchQuery = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             placeholder = { Text("Cari barang...") },
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            singleLine = true
+            leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true
         )
 
         if (filteredProducts.isEmpty()) {
@@ -139,23 +138,45 @@ fun CashierTab(
 
     if (showCheckoutDialog) {
         CheckoutDialog(
-            cartItems = cart,
-            total = cartTotal,
-            customers = customers,
-            allTransactions = transactions,
-            viewModel = viewModel,
+            cartItems = cart, total = cartTotal, customers = customers,
+            allTransactions = transactions, viewModel = viewModel,
             onDismiss = { showCheckoutDialog = false },
-            onConfirm = { customer, method, paidToday, mergeOld ->
+            onConfirm = { customer, method, paidToday, mergeOld, selectedQtys ->
                 viewModel.checkout(
-                    customer = customer, paymentMethod = method, paidToday = paidToday, mergeOldUnpaid = mergeOld,
-                    onSuccess = { savedTx ->
+                    customer = customer, paymentMethod = method, paidToday = paidToday,
+                    mergeOldUnpaid = mergeOld, paidItemQuantities = selectedQtys,
+                    onSuccess = { mainNota, paidSplitNota ->
                         showCheckoutDialog = false
-                        onMessage("Transaksi ${savedTx.transaction.invoiceNumber} tersimpan!")
-                        onCheckoutSuccess(savedTx)
+                        if (paidSplitNota != null) {
+                            onMessage("2 Nota tersimpan: Pelunasan & Sisa Piutang!")
+                            splitResultPair = mainNota to paidSplitNota
+                        } else {
+                            onMessage("Transaksi ${mainNota.transaction.invoiceNumber} tersimpan!")
+                            onCheckoutSuccess(mainNota)
+                        }
                     },
                     onError = onMessage
                 )
             }
+        )
+    }
+
+    splitResultPair?.let { (unpaidNota, paidNota) ->
+        AlertDialog(
+            onDismissRequest = { splitResultPair = null },
+            title = { Text("2 Nota Berhasil Dibuat") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Produk yang dibayar sebagian dipisahkan ke Nota Pelunasan (Lunas) agar tidak tampil di nota piutang berikutnya.")
+                    Button(onClick = { splitResultPair = null; onCheckoutSuccess(paidNota) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cetak Nota Lunas (${paidNota.transaction.invoiceNumber})")
+                    }
+                    OutlinedButton(onClick = { splitResultPair = null; onCheckoutSuccess(unpaidNota) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cetak Nota Piutang (${unpaidNota.transaction.invoiceNumber})")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { splitResultPair = null }) { Text("Tutup") } }
         )
     }
 }
