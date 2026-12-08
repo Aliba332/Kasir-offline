@@ -55,12 +55,10 @@ fun HistoryTab(
         SalesSummaryCard(transactions = transactions)
 
         OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
+            value = searchQuery, onValueChange = { searchQuery = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             placeholder = { Text("Cari nama pelanggan / no. nota...") },
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            singleLine = true
+            leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true
         )
 
         Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -118,11 +116,12 @@ fun HistoryTab(
         PayHistoryDialog(
             txWithItems = target,
             onDismiss = { txToPay = null },
-            onConfirmPay = { amount ->
-                val rem = (target.transaction.totalAmount - target.transaction.paidAmount).coerceAtLeast(0L)
-                viewModel.payInstallment(target.transaction.id, amount)
-                txToPay = null
-                onMessage(if (amount >= rem) "Nota ${target.transaction.invoiceNumber} sudah LUNAS!" else "Pembayaran ${rupiah(amount)} dicatat")
+            onConfirmPay = { amount, selectedQtys ->
+                viewModel.payInstallmentWithItems(target, amount, selectedQtys) { newPaidNota, msg ->
+                    txToPay = null
+                    onMessage(msg)
+                    if (newPaidNota != null) onOpenPrintDialog(newPaidNota)
+                }
             },
             onError = onMessage
         )
@@ -157,7 +156,7 @@ fun HistoryTab(
 fun PayHistoryDialog(
     txWithItems: TransactionWithItems,
     onDismiss: () -> Unit,
-    onConfirmPay: (Long) -> Unit,
+    onConfirmPay: (Long, Map<Int, Int>) -> Unit,
     onError: (String) -> Unit
 ) {
     val tx = txWithItems.transaction
@@ -184,16 +183,8 @@ fun PayHistoryDialog(
                 Text("Sisa Tagihan: ${rupiah(remaining)}", color = Color.Red, fontWeight = FontWeight.Bold)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = payMode == 0,
-                        onClick = { payMode = 0; payInput = remaining.toString() },
-                        label = { Text("Bayar Tunai") }
-                    )
-                    FilterChip(
-                        selected = payMode == 1,
-                        onClick = { payMode = 1; syncFromItems() },
-                        label = { Text("Bayar Sebagian") }
-                    )
+                    FilterChip(selected = payMode == 0, onClick = { payMode = 0; payInput = remaining.toString() }, label = { Text("Bayar Tunai") })
+                    FilterChip(selected = payMode == 1, onClick = { payMode = 1; syncFromItems() }, label = { Text("Bayar Sebagian") })
                 }
 
                 if (payMode == 1) {
@@ -201,31 +192,19 @@ fun PayHistoryDialog(
                     txWithItems.items.forEachIndexed { idx, item ->
                         val curQty = selectedQtys[idx] ?: 0
                         var qtyTxt by remember(idx, curQty) { mutableStateOf(if (curQty > 0) curQty.toString() else "0") }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().border(1.dp, Color.LightGray, RoundedCornerShape(8.dp)).padding(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = curQty > 0,
-                                onCheckedChange = { checked ->
-                                    selectedQtys[idx] = if (checked) item.qty else 0
-                                    syncFromItems()
-                                }
-                            )
+                        Row(modifier = Modifier.fillMaxWidth().border(1.dp, Color.LightGray, RoundedCornerShape(8.dp)).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = curQty > 0, onCheckedChange = { c -> selectedQtys[idx] = if (c) item.qty else 0; syncFromItems() })
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.productName, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                                 Text("${rupiah(item.priceAtSale)} (Maks ${item.qty})", fontSize = 11.sp, color = Color.Gray)
                             }
                             if (curQty > 0) {
-                                IconButton(onClick = {
-                                    selectedQtys[idx] = (curQty - 1).coerceAtLeast(0); syncFromItems()
-                                }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.RemoveCircleOutline, null, modifier = Modifier.size(18.dp)) }
+                                IconButton(onClick = { selectedQtys[idx] = (curQty - 1).coerceAtLeast(0); syncFromItems() }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.RemoveCircleOutline, null, modifier = Modifier.size(18.dp)) }
                                 Box(modifier = Modifier.width(42.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)).padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
                                     BasicTextField(
                                         value = qtyTxt,
                                         onValueChange = { raw ->
-                                            val d = raw.filter { it.isDigit() }
-                                            qtyTxt = d
+                                            val d = raw.filter { it.isDigit() }; qtyTxt = d
                                             selectedQtys[idx] = d.toIntOrNull()?.coerceIn(0, item.qty) ?: 0
                                             syncFromItems()
                                         },
@@ -234,21 +213,16 @@ fun PayHistoryDialog(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                IconButton(onClick = {
-                                    selectedQtys[idx] = (curQty + 1).coerceAtMost(item.qty); syncFromItems()
-                                }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.AddCircleOutline, null, modifier = Modifier.size(18.dp)) }
+                                IconButton(onClick = { selectedQtys[idx] = (curQty + 1).coerceAtMost(item.qty); syncFromItems() }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.AddCircleOutline, null, modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
                 }
 
                 OutlinedTextField(
-                    value = payInput,
-                    onValueChange = { payInput = it.filter { c -> c.isDigit() } },
+                    value = payInput, onValueChange = { payInput = it.filter { c -> c.isDigit() } },
                     label = { Text("Nominal Dibayar Sekarang (Rp)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Text(
                     if (payLong >= remaining && payLong > 0L) "Status setelah bayar: LUNAS"
@@ -261,7 +235,7 @@ fun PayHistoryDialog(
             Button(onClick = {
                 if (payLong <= 0L) onError("Masukkan atau pilih produk yang dibayar!")
                 else if (payMode == 0 && payLong < remaining) onError("Nominal Bayar Tunai kurang dari sisa tagihan!")
-                else onConfirmPay(payLong)
+                else onConfirmPay(payLong, if (payMode == 1) selectedQtys.toMap() else emptyMap())
             }) { Text("Simpan Bayar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
