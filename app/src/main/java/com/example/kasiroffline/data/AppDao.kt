@@ -57,6 +57,9 @@ interface AppDao {
     @Update
     suspend fun updateTransaction(transaction: TransactionEntity)
 
+    @Query("DELETE FROM transaction_items WHERE transactionId = :transactionId")
+    suspend fun deleteItemsByTransactionId(transactionId: Long)
+
     @Transaction
     suspend fun addPartialPayment(transactionId: Long, additionalPaid: Long) {
         val tx = getTransactionById(transactionId) ?: return
@@ -71,6 +74,29 @@ interface AppDao {
             tx.copy(paidAmount = newTotalPaid, changeAmount = 0L, status = "BELUM_LUNAS")
         }
         updateTransaction(updated)
+    }
+
+    @Transaction
+    suspend fun splitPartialPayment(
+        oldTransactionId: Long,
+        remainingItems: List<TransactionItemEntity>,
+        newOldTotal: Long,
+        paidTransaction: TransactionEntity,
+        paidItems: List<TransactionItemEntity>
+    ): Long {
+        val oldTx = getTransactionById(oldTransactionId) ?: throw IllegalStateException("Nota lama tidak ditemukan")
+        deleteItemsByTransactionId(oldTransactionId)
+        insertTransactionItems(remainingItems.map { it.copy(id = 0L, transactionId = oldTransactionId) })
+        updateTransaction(
+            oldTx.copy(
+                totalAmount = newOldTotal,
+                paidAmount = oldTx.paidAmount.coerceAtMost(newOldTotal),
+                status = if (oldTx.paidAmount >= newOldTotal) "LUNAS" else "BELUM_LUNAS"
+            )
+        )
+        val paidId = insertTransaction(paidTransaction)
+        insertTransactionItems(paidItems.map { it.copy(id = 0L, transactionId = paidId) })
+        return paidId
     }
 
     @Delete
@@ -92,8 +118,10 @@ interface AppDao {
         newTransaction: TransactionEntity,
         mergedItems: List<TransactionItemEntity>,
         newCartItemsToDeduct: List<TransactionItemEntity>,
-        oldTransactionIdsToDelete: List<Long>
-    ): Long {
+        oldTransactionIdsToDelete: List<Long>,
+        paidSplitTransaction: TransactionEntity? = null,
+        paidSplitItems: List<TransactionItemEntity> = emptyList()
+    ): Pair<Long, Long?> {
         for (item in newCartItemsToDeduct) {
             val updated = deductStock(item.productId, item.qty)
             if (updated == 0) throw IllegalStateException("Stok '${item.productName}' tidak mencukupi!")
@@ -101,9 +129,15 @@ interface AppDao {
         if (oldTransactionIdsToDelete.isNotEmpty()) {
             deleteTransactionsByIds(oldTransactionIdsToDelete)
         }
-        val txId = insertTransaction(newTransaction)
-        insertTransactionItems(mergedItems.map { it.copy(id = 0L, transactionId = txId) })
-        return txId
+        val mainId = insertTransaction(newTransaction)
+        insertTransactionItems(mergedItems.map { it.copy(id = 0L, transactionId = mainId) })
+
+        var paidId: Long? = null
+        if (paidSplitTransaction != null && paidSplitItems.isNotEmpty()) {
+            paidId = insertTransaction(paidSplitTransaction)
+            insertTransactionItems(paidSplitItems.map { it.copy(id = 0L, transactionId = paidId) })
+        }
+        return mainId to paidId
     }
 
     @Transaction
