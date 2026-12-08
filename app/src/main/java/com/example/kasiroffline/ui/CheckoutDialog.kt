@@ -35,7 +35,7 @@ fun CheckoutDialog(
     allTransactions: List<TransactionWithItems>,
     viewModel: PosViewModel,
     onDismiss: () -> Unit,
-    onConfirm: (CustomerEntity?, PaymentMethod, Long, Boolean) -> Unit
+    onConfirm: (CustomerEntity?, PaymentMethod, Long, Boolean, Map<Int, Int>) -> Unit
 ) {
     var selectedMethod by remember { mutableStateOf(PaymentMethod.TUNAI) }
     var selectedCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
@@ -148,7 +148,7 @@ fun CheckoutDialog(
                 }
             }
         },
-        confirmButton = { Button(onClick = { onConfirm(selectedCustomer, selectedMethod, paidLong, useMerge) }) { Text("Simpan & Lanjut") } },
+        confirmButton = { Button(onClick = { onConfirm(selectedCustomer, selectedMethod, paidLong, useMerge, selectedQtys.toMap()) }) { Text("Simpan & Lanjut") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
 
