@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TransactionItemEntity::class,
         SupplierEntity::class,
         PurchaseEntity::class,
-        PurchaseItemEntity::class
+        PurchaseItemEntity::class,
+        StockAdjustmentEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -50,10 +51,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `stock_adjustments` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `qtyPcs` INTEGER NOT NULL,
+                        `pcsPerUnit` INTEGER NOT NULL,
+                        `unitName` TEXT NOT NULL,
+                        `estimatedValue` INTEGER NOT NULL,
+                        `physicalStockAfterPcs` INTEGER NOT NULL,
+                        `soldHistoryPcs` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "kasir_offline.db")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
