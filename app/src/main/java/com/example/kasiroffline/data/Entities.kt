@@ -120,3 +120,19 @@ data class PurchaseWithItems(
     @Relation(parentColumn = "id", entityColumn = "purchaseId")
     val items: List<PurchaseItemEntity>
 )
+
+@Entity(tableName = "stock_adjustments")
+data class StockAdjustmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val productId: Long,
+    val productName: String,
+    val type: String, // "KONSUMSI_PRIBADI", "RETUR_PEMASOK", "PENYESUAIAN_TAMBAH"
+    val qtyPcs: Int,
+    val pcsPerUnit: Int = 1,
+    val unitName: String = "pcs",
+    val estimatedValue: Long = 0L,
+    val physicalStockAfterPcs: Int = 0,
+    val soldHistoryPcs: Int = 0,
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
