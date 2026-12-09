@@ -46,6 +46,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     val suppliers = dao.getAllSuppliers().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val transactions = dao.getAllTransactionsWithItems().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val purchases = dao.getAllPurchasesWithItems().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val stockAdjustments = dao.getAllStockAdjustments().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _cart = MutableStateFlow<List<CartItem>>(emptyList())
     val cart: StateFlow<List<CartItem>> = _cart.asStateFlow()
@@ -133,8 +134,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         val list = _cart.value.toMutableList(); val idx = list.indexOfFirst { it.product.id == product.id && it.isPcs == isPcs }
         if (qty <= 0) { if (idx >= 0) list.removeAt(idx); _cart.value = list; return null }
         val per = product.pcsPerUnit.coerceAtLeast(1)
-        val remAvailPcs = (totalPcsAvailable(product) - usedPcsInCart(product.id, excludeIsPcs = isPcs)).coerceAtLeast(0)
-        val maxQty = if (isPcs) remAvailPcs else remAvailPcs / per
+        val maxQty = if (isPcs) (totalPcsAvailable(product) - usedPcsInCart(product.id, isPcs)).coerceAtLeast(0) else (totalPcsAvailable(product) - usedPcsInCart(product.id, isPcs)).coerceAtLeast(0) / per
         if (maxQty <= 0) return "Stok ${product.name} habis!"
         val clamped = qty.coerceAtMost(maxQty)
         val defPrice = if (idx >= 0) list[idx].unitPrice else defaultPriceForMode(product, isPcs)
@@ -171,31 +171,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun clearPurchaseCart() { _purchaseCart.value = emptyList() }
 
-    fun buildMergedItems(cartItems: List<CartItem>, oldUnpaid: List<TransactionWithItems>, includeOld: Boolean): List<TransactionItemEntity> {
-        val raw = mutableListOf<TransactionItemEntity>()
-        if (includeOld) oldUnpaid.forEach { raw.addAll(it.items) }
-        cartItems.forEach { raw.add(TransactionItemEntity(productId = it.product.id, productName = it.product.name, qty = it.qty, priceAtSale = it.unitPrice, subtotal = it.subtotal, isPcs = it.isPcs)) }
-        val grouped = linkedMapOf<Triple<String, Long, Boolean>, TransactionItemEntity>()
-        for (item in raw) {
-            val key = Triple(item.productName.trim().lowercase(), item.priceAtSale, item.isPcs)
-            val ex = grouped[key]
-            grouped[key] = if (ex != null) { val q = ex.qty + item.qty; ex.copy(qty = q, subtotal = q * ex.priceAtSale) } else item.copy(id = 0L, transactionId = 0L)
-        }
-        return grouped.values.toList()
-    }
-
-    fun buildMergedPurchaseItems(cartItems: List<PurchaseCartItem>, oldUnpaid: List<PurchaseWithItems>, includeOld: Boolean): List<PurchaseItemEntity> {
-        val raw = mutableListOf<PurchaseItemEntity>()
-        if (includeOld) oldUnpaid.forEach { raw.addAll(it.items) }
-        cartItems.forEach { raw.add(PurchaseItemEntity(productId = it.product.id, productName = it.product.name, qty = it.qty, priceAtPurchase = it.unitPrice, subtotal = it.subtotal)) }
-        val grouped = linkedMapOf<Pair<String, Long>, PurchaseItemEntity>()
-        for (item in raw) {
-            val key = item.productName.trim().lowercase() to item.priceAtPurchase
-            val ex = grouped[key]
-            grouped[key] = if (ex != null) { val q = ex.qty + item.qty; ex.copy(qty = q, subtotal = q * ex.priceAtPurchase) } else item.copy(id = 0L, purchaseId = 0L)
-        }
-        return grouped.values.toList()
-    }
+    fun buildMergedItems(cartItems: List<CartItem>, oldUnpaid: List<TransactionWithItems>, includeOld: Boolean) =
+        PosLogicHelper.buildMergedItems(cartItems, oldUnpaid, includeOld)
 
     fun checkout(
         customer: CustomerEntity?, paymentMethod: PaymentMethod, paidToday: Long,
@@ -219,8 +196,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             mergedItems.forEachIndexed { idx, item ->
                 val pQty = (paidItemQuantities[idx] ?: 0).coerceIn(0, item.qty)
                 if (pQty > 0) paidItems.add(item.copy(id = 0L, transactionId = 0L, qty = pQty, subtotal = pQty * item.priceAtSale))
-                val remQty = item.qty - pQty
-                if (remQty > 0) unpaidItems.add(item.copy(id = 0L, transactionId = 0L, qty = remQty, subtotal = remQty * item.priceAtSale))
+                if (item.qty - pQty > 0) unpaidItems.add(item.copy(id = 0L, transactionId = 0L, qty = item.qty - pQty, subtotal = (item.qty - pQty) * item.priceAtSale))
             }
         }
         val shouldSplit = paymentMethod == PaymentMethod.BAYAR_SEBAGIAN && paidItems.isNotEmpty() && unpaidItems.isNotEmpty() && paidToday == paidItems.sumOf { it.subtotal }
@@ -252,8 +228,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         txWithItems.items.forEachIndexed { idx, item ->
             val pQty = (selectedQtys[idx] ?: 0).coerceIn(0, item.qty)
             if (pQty > 0) paidItems.add(item.copy(id = 0L, transactionId = 0L, qty = pQty, subtotal = pQty * item.priceAtSale))
-            val remQty = item.qty - pQty
-            if (remQty > 0) remainingItems.add(item.copy(id = 0L, transactionId = 0L, qty = remQty, subtotal = remQty * item.priceAtSale))
+            if (item.qty - pQty > 0) remainingItems.add(item.copy(id = 0L, transactionId = 0L, qty = item.qty - pQty, subtotal = (item.qty - pQty) * item.priceAtSale))
         }
         val shouldSplit = paidAmount < remaining && paidItems.isNotEmpty() && remainingItems.isNotEmpty() && paidAmount == paidItems.sumOf { it.subtotal }
         viewModelScope.launch {
@@ -272,26 +247,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun returnConsignmentItem(txWithItems: TransactionWithItems, itemIndex: Int, returnQty: Int, returnAsPcs: Boolean, pcsPerUnitInput: Int, onDone: (String) -> Unit) {
         val item = txWithItems.items.getOrNull(itemIndex) ?: return
         if (returnQty <= 0) return onDone("Jumlah penarikan harus lebih dari 0")
-        val updatedItems = mutableListOf<TransactionItemEntity>(); var pcsHint: Int? = null; var finalReturnIsPcs = item.isPcs
-        if (item.isPcs || !returnAsPcs) {
-            if (returnQty > item.qty) return onDone("Maksimal ditarik ${item.qty}")
-            txWithItems.items.forEachIndexed { idx, it ->
-                if (idx != itemIndex) updatedItems.add(it)
-                else if (it.qty - returnQty > 0) updatedItems.add(it.copy(qty = it.qty - returnQty, subtotal = (it.qty - returnQty) * it.priceAtSale))
-            }
-        } else {
-            val per = pcsPerUnitInput.coerceAtLeast(2); val totalPcs = item.qty * per
-            if (returnQty > totalPcs) return onDone("Maksimal ditarik $totalPcs pcs")
-            val remPcs = totalPcs - returnQty; val pricePerPc = (item.priceAtSale.toDouble() / per).roundToLong()
-            txWithItems.items.forEachIndexed { idx, it ->
-                if (idx != itemIndex) updatedItems.add(it)
-                else if (remPcs > 0) {
-                    if (remPcs % per == 0) updatedItems.add(it.copy(qty = remPcs / per, subtotal = (remPcs / per) * it.priceAtSale, isPcs = false))
-                    else updatedItems.add(it.copy(qty = remPcs, priceAtSale = pricePerPc, subtotal = remPcs * pricePerPc, isPcs = true))
-                }
-            }
-            pcsHint = per; finalReturnIsPcs = true
-        }
+        val plan = PosLogicHelper.computeConsignmentReturnItems(txWithItems.items, itemIndex, returnQty, returnAsPcs, pcsPerUnitInput)
+            ?: return onDone("Jumlah penarikan melebihi jumlah di nota!")
+        val (updatedItems, pcsHint, finalReturnIsPcs) = plan
         viewModelScope.launch {
             dao.processConsignmentReturn(txWithItems.transaction.id, updatedItems, item.productId, returnQty, finalReturnIsPcs, pcsHint)
             onDone("Berhasil tarik $returnQty ${if (finalReturnIsPcs) "pcs" else "satuan"} kembali ke stok!")
@@ -304,7 +262,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         if (paymentMethod != PaymentMethod.TUNAI && supplier == null) return onError("Wajib memilih pemasok!")
         val oldUnpaid = if (mergeOldUnpaid && supplier != null) purchases.value.filter { it.purchase.supplierId == supplier.id && it.purchase.status == "BELUM_LUNAS" } else emptyList()
         val oldPaidTotal = oldUnpaid.sumOf { it.purchase.paidAmount.coerceAtMost(it.purchase.totalAmount) }
-        val mergedItems = buildMergedPurchaseItems(cur, oldUnpaid, mergeOldUnpaid && oldUnpaid.isNotEmpty())
+        val mergedItems = PosLogicHelper.buildMergedPurchaseItems(cur, oldUnpaid, mergeOldUnpaid && oldUnpaid.isNotEmpty())
         val totalAll = mergedItems.sumOf { it.subtotal }; val remainingDue = (totalAll - oldPaidTotal).coerceAtLeast(0L)
         if (paymentMethod == PaymentMethod.TUNAI && paidToday < remainingDue) return onError("Nominal tunai kurang dari total pembelian!")
         if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN && (paidToday <= 0L || paidToday >= remainingDue)) return onError("Nominal bayar sebagian harus > Rp 0 dan < total tagihan!")
@@ -321,6 +279,58 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun getProductHistorySummary(product: ProductEntity) =
+        PosLogicHelper.computeProductHistory(product, purchases.value, transactions.value, stockAdjustments.value)
+
+    fun reconcileProductStock(product: ProductEntity, physicalMainQty: Int, physicalLoosePcs: Int, notes: String, onDone: (String) -> Unit) {
+        val per = product.pcsPerUnit.coerceAtLeast(1)
+        val sysPcs = product.stock * per + product.loosePcs
+        val physPcs = physicalMainQty.coerceAtLeast(0) * per + physicalLoosePcs.coerceAtLeast(0)
+        val diffPcs = sysPcs - physPcs
+        val hist = getProductHistorySummary(product)
+        val buyUnit = if (product.buyPrice > 0L) product.buyPrice else product.price
+        val adj = if (diffPcs != 0) StockAdjustmentEntity(
+            productId = product.id, productName = product.name,
+            type = if (diffPcs > 0) "KONSUMSI_PRIBADI" else "PENYESUAIAN_TAMBAH",
+            qtyPcs = kotlin.math.abs(diffPcs), pcsPerUnit = per, unitName = product.unit,
+            estimatedValue = ((buyUnit.toDouble() / per) * kotlin.math.abs(diffPcs)).roundToLong(),
+            physicalStockAfterPcs = physPcs, soldHistoryPcs = hist.totalSoldPcs,
+            notes = notes.ifBlank { if (diffPcs > 0) "Selisih rekonsiliasi -> Konsumsi pribadi" else "Kelebihan stok fisik" }
+        ) else null
+        viewModelScope.launch {
+            dao.reconcileProductStock(product.id, physicalMainQty, physicalLoosePcs, adj)
+            onDone(when { diffPcs > 0 -> "Rekonsiliasi disimpan: $diffPcs pcs dicatat sebagai Konsumsi Pribadi."; diffPcs < 0 -> "Rekonsiliasi disimpan: kelebihan ${-diffPcs} pcs ditambahkan ke stok."; else -> "Stok ${product.name} sudah cocok dengan catatan!" })
+        }
+    }
+
+    fun returnPurchaseItem(pw: PurchaseWithItems, itemIndex: Int, returnQty: Int, notes: String, onDone: (String) -> Unit) {
+        val item = pw.items.getOrNull(itemIndex) ?: return
+        if (returnQty <= 0 || returnQty > item.qty) return onDone("Jumlah retur harus antara 1..${item.qty}")
+        val prod = products.value.find { it.id == item.productId }
+        val per = prod?.pcsPerUnit?.coerceAtLeast(1) ?: 1; val unitName = prod?.unit ?: "satuan"
+        val updatedItems = pw.items.mapIndexedNotNull { idx, it ->
+            if (idx != itemIndex) it else if (it.qty - returnQty > 0) it.copy(qty = it.qty - returnQty, subtotal = (it.qty - returnQty) * it.priceAtPurchase) else null
+        }
+        val log = StockAdjustmentEntity(
+            productId = item.productId, productName = item.productName, type = "RETUR_PEMASOK",
+            qtyPcs = returnQty * per, pcsPerUnit = per, unitName = unitName, estimatedValue = returnQty * item.priceAtPurchase,
+            notes = notes.ifBlank { "Retur ${pw.purchase.invoiceNumber} (${pw.purchase.supplierName})" }
+        )
+        viewModelScope.launch { dao.returnPurchaseItem(pw.purchase.id, updatedItems, item.productId, returnQty, false, log); onDone("Berhasil retur $returnQty $unitName ke pemasok & stok dikurangi!") }
+    }
+
+    fun directReturnToSupplier(product: ProductEntity, qty: Int, asPcs: Boolean, supplierName: String, notes: String, onDone: (String) -> Unit) {
+        if (qty <= 0) return onDone("Jumlah retur harus lebih dari 0")
+        val per = product.pcsPerUnit.coerceAtLeast(1); val availPcs = totalPcsAvailable(product); val subPcs = if (asPcs) qty else qty * per
+        if (subPcs > availPcs) return onDone("Stok ${product.name} tidak mencukupi!")
+        val buyUnit = if (product.buyPrice > 0L) product.buyPrice else product.price
+        val estVal = if (asPcs) (buyUnit.toDouble() / per * qty).roundToLong() else qty * buyUnit
+        val noteFinal = listOfNotNull(supplierName.takeIf { it.isNotBlank() }?.let { "Ke: $it" }, notes.takeIf { it.isNotBlank() }).joinToString(" • ").ifBlank { "Pengembalian ke pemasok" }
+        val log = StockAdjustmentEntity(productId = product.id, productName = product.name, type = "RETUR_PEMASOK", qtyPcs = subPcs, pcsPerUnit = per, unitName = product.unit, estimatedValue = estVal, physicalStockAfterPcs = availPcs - subPcs, notes = noteFinal)
+        viewModelScope.launch { dao.recordDirectSupplierReturn(product.id, qty, asPcs, log); onDone("Berhasil retur $qty ${if (asPcs) "pcs" else product.unit} ke pemasok!") }
+    }
+
+    fun deleteStockAdjustment(adj: StockAdjustmentEntity) { viewModelScope.launch { dao.deleteStockAdjustment(adj) } }
     fun deleteTransaction(txWithItems: TransactionWithItems, restoreStock: Boolean) { viewModelScope.launch { dao.deleteTransactionWithOption(txWithItems, restoreStock) } }
     fun payPurchaseInstallment(purchaseId: Long, additionalPaid: Long) { if (additionalPaid > 0L) viewModelScope.launch { dao.addPurchasePayment(purchaseId, additionalPaid) } }
     fun deletePurchase(purchaseWithItems: PurchaseWithItems, revertStock: Boolean) { viewModelScope.launch { dao.deletePurchaseWithOption(purchaseWithItems, revertStock) } }
