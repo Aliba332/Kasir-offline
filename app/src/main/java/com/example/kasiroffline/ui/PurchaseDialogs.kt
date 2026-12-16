@@ -157,7 +157,7 @@ fun PurchaseCheckoutDialog(
 fun ProductFormDialog(
     initial: ProductEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, Long, Long, Int, String, Int, Int, Boolean) -> Unit
+    onSave: (String, Long, Long, Int, String, Int, Int, Boolean, Boolean, Boolean) -> Unit
 ) {
     val initialBuy = if (initial != null) { if (initial.buyPrice > 0L) initial.buyPrice else initial.price } else null
     var name by remember { mutableStateOf(initial?.name ?: "") }
@@ -168,10 +168,12 @@ fun ProductFormDialog(
     var pcsPerUnit by remember { mutableStateOf((initial?.pcsPerUnit ?: 1).toString()) }
     var loosePcs by remember { mutableStateOf((initial?.loosePcs ?: 0).toString()) }
     var recordAsPurchase by remember { mutableStateOf(false) }
+    var syncUnpaidNotas by remember { mutableStateOf(true) }
+    var syncPaidNotas by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Tambah Barang / Stok" else "Edit Barang & Stok") },
+        title = { Text(if (initial == null) "Tambah Barang / Stok" else "Edit Barang & Harga Beli") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Barang") }, singleLine = true)
@@ -190,6 +192,15 @@ fun ProductFormDialog(
                         Checkbox(checked = recordAsPurchase, onCheckedChange = { recordAsPurchase = it })
                         Text("Catat ke Pembelian & Cetak Nota", fontSize = 13.sp)
                     }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { syncUnpaidNotas = !syncUnpaidNotas }) {
+                        Checkbox(checked = syncUnpaidNotas, onCheckedChange = { syncUnpaidNotas = it })
+                        Text("Update otomatis di nota pembelian belum lunas", fontSize = 12.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { syncPaidNotas = !syncPaidNotas }) {
+                        Checkbox(checked = syncPaidNotas, onCheckedChange = { syncPaidNotas = it })
+                        Text("Update juga nota pembelian yang sudah lunas", fontSize = 12.sp)
+                    }
                 }
             }
         },
@@ -200,7 +211,7 @@ fun ProductFormDialog(
                 val s = stock.toIntOrNull() ?: 0
                 val per = (pcsPerUnit.toIntOrNull() ?: 1).coerceAtLeast(1)
                 val loose = (loosePcs.toIntOrNull() ?: 0).coerceAtLeast(0)
-                if (name.isNotBlank()) onSave(name, bPrice, sPrice, s, unit, per, loose, recordAsPurchase)
+                if (name.isNotBlank()) onSave(name, bPrice, sPrice, s, unit, per, loose, recordAsPurchase, syncUnpaidNotas, syncPaidNotas)
             }) { Text("Simpan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
