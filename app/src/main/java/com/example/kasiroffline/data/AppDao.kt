@@ -200,6 +200,36 @@ interface AppDao {
     @Query("DELETE FROM purchase_items WHERE purchaseId = :purchaseId")
     suspend fun deleteItemsByPurchaseId(purchaseId: Long)
 
+    @Query("SELECT DISTINCT p.* FROM purchases p INNER JOIN purchase_items pi ON p.id = pi.purchaseId WHERE pi.productId = :productId")
+    suspend fun getPurchasesContainingProduct(productId: Long): List<PurchaseEntity>
+
+    @Query("SELECT * FROM purchase_items WHERE purchaseId = :purchaseId")
+    suspend fun getPurchaseItemsByPurchaseId(purchaseId: Long): List<PurchaseItemEntity>
+
+    @Transaction
+    suspend fun updateBuyPriceAndSyncPurchases(product: ProductEntity, updateUnpaidNotas: Boolean, updatePaidNotas: Boolean) {
+        upsertProduct(product)
+        if (!updateUnpaidNotas && !updatePaidNotas) return
+        val affected = getPurchasesContainingProduct(product.id)
+        for (p in affected) {
+            val isUnpaid = p.status == "BELUM_LUNAS"
+            if ((isUnpaid && updateUnpaidNotas) || (!isUnpaid && updatePaidNotas)) {
+                val items = getPurchaseItemsByPurchaseId(p.id)
+                val updatedItems = items.map { item ->
+                    if (item.productId == product.id) {
+                        item.copy(productName = product.name, priceAtPurchase = product.buyPrice, subtotal = item.qty * product.buyPrice)
+                    } else item
+                }
+                deleteItemsByPurchaseId(p.id)
+                insertPurchaseItems(updatedItems.map { it.copy(id = 0L, purchaseId = p.id) })
+                val newTotal = updatedItems.sumOf { it.subtotal }
+                val newPaid = p.paidAmount.coerceAtMost(newTotal)
+                val extraChange = (p.paidAmount - newTotal).coerceAtLeast(0L)
+                updatePurchase(p.copy(totalAmount = newTotal, paidAmount = newPaid, changeAmount = p.changeAmount + extraChange, status = if (newPaid >= newTotal) "LUNAS" else "BELUM_LUNAS"))
+            }
+        }
+    }
+
     @Transaction
     suspend fun addPurchasePayment(purchaseId: Long, additionalPaid: Long) {
         val p = getPurchaseById(purchaseId) ?: return
@@ -219,9 +249,8 @@ interface AppDao {
     ) {
         val oldP = getPurchaseById(purchaseId) ?: return
         deductStockUnitSafe(productId, returnQty, returnIsPcs)
-        if (updatedItems.isEmpty()) {
-            deletePurchase(oldP)
-        } else {
+        if (updatedItems.isEmpty()) deletePurchase(oldP)
+        else {
             deleteItemsByPurchaseId(purchaseId)
             insertPurchaseItems(updatedItems.map { it.copy(id = 0L, purchaseId = purchaseId) })
             val newTotal = updatedItems.sumOf { it.subtotal }
@@ -258,7 +287,6 @@ interface AppDao {
         return pId
     }
 
-    // --- REKONSILIASI STOK, KONSUMSI PRIBADI & RETUR PEMASOK ---
     @Query("SELECT * FROM stock_adjustments ORDER BY createdAt DESC")
     fun getAllStockAdjustments(): Flow<List<StockAdjustmentEntity>>
 
@@ -269,12 +297,7 @@ interface AppDao {
     suspend fun deleteStockAdjustment(adjustment: StockAdjustmentEntity)
 
     @Transaction
-    suspend fun reconcileProductStock(
-        productId: Long,
-        physicalMainQty: Int,
-        physicalLoosePcs: Int,
-        adjustment: StockAdjustmentEntity?
-    ) {
+    suspend fun reconcileProductStock(productId: Long, physicalMainQty: Int, physicalLoosePcs: Int, adjustment: StockAdjustmentEntity?) {
         val p = getProductById(productId) ?: return
         val per = p.pcsPerUnit.coerceAtLeast(1)
         val totalPcs = physicalMainQty.coerceAtLeast(0) * per + physicalLoosePcs.coerceAtLeast(0)
@@ -283,12 +306,7 @@ interface AppDao {
     }
 
     @Transaction
-    suspend fun recordDirectSupplierReturn(
-        productId: Long,
-        qty: Int,
-        isPcs: Boolean,
-        log: StockAdjustmentEntity
-    ) {
+    suspend fun recordDirectSupplierReturn(productId: Long, qty: Int, isPcs: Boolean, log: StockAdjustmentEntity) {
         deductStockUnitSafe(productId, qty, isPcs)
         insertStockAdjustment(log)
     }
