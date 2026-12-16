@@ -251,9 +251,13 @@ fun StockTab(
         ProductFormDialog(
             initial = editingProduct,
             onDismiss = { showProductForm = false },
-            onSave = { name, buyPrice, sellPrice, stock, unit, pcsPerUnit, loosePcs, recordAsPurchase ->
-                viewModel.saveProductAndMaybeBuy(editingProduct?.id, name, buyPrice, sellPrice, stock, unit, pcsPerUnit, loosePcs, recordAsPurchase) { showPurchaseCheckout = true }
+            onSave = { name, buyPrice, sellPrice, stock, unit, pcsPerUnit, loosePcs, recordAsPurchase, syncUnpaid, syncPaid ->
+                val wasEdit = editingProduct != null
+                viewModel.saveProductAndMaybeBuy(editingProduct?.id, name, buyPrice, sellPrice, stock, unit, pcsPerUnit, loosePcs, recordAsPurchase, syncUnpaid, syncPaid) { showPurchaseCheckout = true }
                 showProductForm = false
+                if (wasEdit && (syncUnpaid || syncPaid)) {
+                    onMessage("Barang & harga beli di nota pembelian berhasil diperbarui!")
+                }
             }
         )
     }
