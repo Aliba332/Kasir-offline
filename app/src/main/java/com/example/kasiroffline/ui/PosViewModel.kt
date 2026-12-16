@@ -335,14 +335,22 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun payPurchaseInstallment(purchaseId: Long, additionalPaid: Long) { if (additionalPaid > 0L) viewModelScope.launch { dao.addPurchasePayment(purchaseId, additionalPaid) } }
     fun deletePurchase(purchaseWithItems: PurchaseWithItems, revertStock: Boolean) { viewModelScope.launch { dao.deletePurchaseWithOption(purchaseWithItems, revertStock) } }
 
-    fun saveProductAndMaybeBuy(id: Long?, name: String, buyPrice: Long, sellPrice: Long, stock: Int, unit: String, pcsPerUnit: Int, loosePcs: Int, recordAsPurchase: Boolean, onReadyForPurchaseCheckout: () -> Unit) {
+    fun saveProductAndMaybeBuy(
+        id: Long?, name: String, buyPrice: Long, sellPrice: Long, stock: Int, unit: String,
+        pcsPerUnit: Int, loosePcs: Int, recordAsPurchase: Boolean,
+        syncUnpaidNotas: Boolean = true, syncPaidNotas: Boolean = false,
+        onReadyForPurchaseCheckout: () -> Unit
+    ) {
         viewModelScope.launch {
             val cleanName = name.trim(); val cleanUnit = unit.ifBlank { "pcs" }.trim(); val finalSell = if (sellPrice > 0L) sellPrice else buyPrice
             val per = pcsPerUnit.coerceAtLeast(1); val totalPcs = stock.coerceAtLeast(0) * per + loosePcs.coerceAtLeast(0)
-            if (id == null && recordAsPurchase && stock > 0) {
-                val newProd = ProductEntity(0L, cleanName, finalSell, 0, cleanUnit, buyPrice, per, totalPcs % per)
+            val prod = ProductEntity(id ?: 0L, cleanName, finalSell, totalPcs / per, cleanUnit, buyPrice, per, totalPcs % per)
+            if (id != null) {
+                dao.updateBuyPriceAndSyncPurchases(prod, syncUnpaidNotas, syncPaidNotas)
+            } else if (recordAsPurchase && stock > 0) {
+                val newProd = prod.copy(stock = 0)
                 val newId = dao.upsertProduct(newProd); setPurchaseCartQuantity(newProd.copy(id = newId), stock); onReadyForPurchaseCheckout()
-            } else dao.upsertProduct(ProductEntity(id ?: 0L, cleanName, finalSell, totalPcs / per, cleanUnit, buyPrice, per, totalPcs % per))
+            } else dao.upsertProduct(prod)
         }
     }
 
