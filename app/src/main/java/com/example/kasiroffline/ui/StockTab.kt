@@ -25,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kasiroffline.data.ProductEntity
-import com.example.kasiroffline.data.PurchaseEntity
 import com.example.kasiroffline.data.PurchaseWithItems
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -82,7 +81,8 @@ fun StockTab(
     var showProductForm by remember { mutableStateOf(false) }
     var showPurchaseCheckout by remember { mutableStateOf(false) }
     var filterDebtOnly by remember { mutableStateOf(false) }
-    var purchaseToPay by remember { mutableStateOf<PurchaseEntity?>(null) }
+    var purchaseToPay by remember { mutableStateOf<PurchaseWithItems?>(null) }
+    var splitPrintPair by remember { mutableStateOf<Pair<PurchaseWithItems, PurchaseWithItems>?>(null) }
     var purchaseToReturn by remember { mutableStateOf<PurchaseWithItems?>(null) }
     var purchaseToDelete by remember { mutableStateOf<PurchaseWithItems?>(null) }
 
@@ -225,12 +225,18 @@ fun StockTab(
                                         Text("Total Beli: ${rupiah(p.totalAmount)}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                         Text("Uang Keluar: ${rupiah(p.paidAmount)}", fontSize = 13.sp, color = Color(0xFF2E7D32))
                                         if (rem > 0L) Text("Sisa Utang: ${rupiah(rem)}", fontSize = 13.sp, color = Color.Red, fontWeight = FontWeight.SemiBold)
+                                        if (pw.installments.isNotEmpty()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            pw.installments.sortedBy { it.createdAt }.forEach { inst ->
+                                                Text("• ${inst.dateLabel} bayar ${inst.productName}: ${rupiah(inst.amount)}", fontSize = 11.sp, color = Color.Gray)
+                                            }
+                                        }
                                         Spacer(Modifier.height(8.dp))
                                         FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             OutlinedButton(onClick = { onOpenPrintPurchase(pw) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                                                 Icon(Icons.Default.Print, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Cetak", fontSize = 12.sp)
                                             }
-                                            if (isUnpaid) Button(onClick = { purchaseToPay = p }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Bayar", fontSize = 12.sp) }
+                                            if (isUnpaid) Button(onClick = { purchaseToPay = pw }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Bayar", fontSize = 12.sp) }
                                             FilledTonalButton(onClick = { purchaseToReturn = pw }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Retur", fontSize = 12.sp) }
                                             OutlinedButton(onClick = { purchaseToDelete = pw }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                                                 Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Hapus", fontSize = 12.sp)
@@ -255,9 +261,7 @@ fun StockTab(
                 val wasEdit = editingProduct != null
                 viewModel.saveProductAndMaybeBuy(editingProduct?.id, name, buyPrice, sellPrice, stock, unit, pcsPerUnit, loosePcs, recordAsPurchase, syncUnpaid, syncPaid) { showPurchaseCheckout = true }
                 showProductForm = false
-                if (wasEdit && (syncUnpaid || syncPaid)) {
-                    onMessage("Barang & harga beli di nota pembelian berhasil diperbarui!")
-                }
+                if (wasEdit && (syncUnpaid || syncPaid)) onMessage("Barang & harga beli di nota pembelian berhasil diperbarui!")
             }
         )
     }
@@ -281,39 +285,46 @@ fun StockTab(
             purchaseWithItems = pw,
             onDismiss = { purchaseToReturn = null },
             onConfirm = { idx, qty, notes ->
-                viewModel.returnPurchaseItem(pw, idx, qty, notes) { msg ->
-                    purchaseToReturn = null; onMessage(msg)
-                }
+                viewModel.returnPurchaseItem(pw, idx, qty, notes) { msg -> purchaseToReturn = null; onMessage(msg) }
             }
         )
     }
 
-    purchaseToPay?.let { target ->
-        val remaining = (target.totalAmount - target.paidAmount).coerceAtLeast(0L)
-        var payInput by remember(target.id) { mutableStateOf(remaining.toString()) }
-        val payLong = payInput.toLongOrNull() ?: 0L
+    purchaseToPay?.let { targetPw ->
+        PayPurchaseDialog(
+            purchaseWithItems = targetPw,
+            onDismiss = { purchaseToPay = null },
+            onConfirm = { idx, isCash, qty, amount ->
+                viewModel.payPurchaseProduct(
+                    pw = targetPw, itemIndex = idx, isCashMode = isCash, payQty = qty, cicilAmount = amount,
+                    onDone = { unpaidRes, paidRes, msg ->
+                        purchaseToPay = null; onMessage(msg)
+                        if (paidRes != null && unpaidRes != null) splitPrintPair = unpaidRes to paidRes
+                        else if (paidRes != null) onOpenPrintPurchase(paidRes)
+                        else if (unpaidRes != null) onOpenPrintPurchase(unpaidRes)
+                    },
+                    onError = onMessage
+                )
+            }
+        )
+    }
+
+    splitPrintPair?.let { (unpaidNota, paidNota) ->
         AlertDialog(
-            onDismissRequest = { purchaseToPay = null },
-            title = { Text("Bayar / Cicil Utang Pemasok") },
+            onDismissRequest = { splitPrintPair = null },
+            title = { Text("Pembayaran Tersimpan") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Nota: ${target.invoiceNumber}", fontWeight = FontWeight.Bold)
-                    Text("Pemasok: ${target.supplierName}")
-                    Text("Total Beli: ${rupiah(target.totalAmount)} | Uang Keluar: ${rupiah(target.paidAmount)}")
-                    Text("Sisa Utang: ${rupiah(remaining)}", color = Color.Red, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(value = payInput, onValueChange = { payInput = it.filter { c -> c.isDigit() } }, label = { Text("Nominal Pembayaran Sekarang (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Produk yang sudah lunas dipisahkan ke Nota Pelunasan agar tidak muncul di nota sisa utang.")
+                    Button(onClick = { splitPrintPair = null; onOpenPrintPurchase(paidNota) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cetak Nota Lunas (${paidNota.purchase.invoiceNumber})")
+                    }
+                    OutlinedButton(onClick = { splitPrintPair = null; onOpenPrintPurchase(unpaidNota) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cetak Nota Sisa (${unpaidNota.purchase.invoiceNumber})")
+                    }
                 }
             },
-            confirmButton = {
-                Button(onClick = {
-                    if (payLong <= 0L) onMessage("Masukkan nominal pembayaran yang valid!")
-                    else {
-                        viewModel.payPurchaseInstallment(target.id, payLong); purchaseToPay = null
-                        onMessage(if (payLong >= remaining) "Utang ${target.invoiceNumber} sudah LUNAS!" else "Pembayaran utang ${rupiah(payLong)} dicatat")
-                    }
-                }) { Text("Simpan Bayar") }
-            },
-            dismissButton = { TextButton(onClick = { purchaseToPay = null }) { Text("Batal") } }
+            confirmButton = { TextButton(onClick = { splitPrintPair = null }) { Text("Tutup") } }
         )
     }
 
