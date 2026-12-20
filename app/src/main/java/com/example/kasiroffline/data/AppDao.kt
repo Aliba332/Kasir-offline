@@ -26,9 +26,8 @@ interface AppDao {
     @Transaction
     suspend fun addStockUnit(productId: Long, qty: Int, isPcs: Boolean) {
         val p = getProductById(productId) ?: return
-        if (!isPcs) {
-            upsertProduct(p.copy(stock = p.stock + qty))
-        } else {
+        if (!isPcs) upsertProduct(p.copy(stock = p.stock + qty))
+        else {
             val per = p.pcsPerUnit.coerceAtLeast(1)
             val totalPcs = p.stock * per + p.loosePcs + qty
             upsertProduct(p.copy(stock = totalPcs / per, loosePcs = totalPcs % per))
@@ -103,9 +102,7 @@ interface AppDao {
         val newTotalPaid = tx.paidAmount + additionalPaid
         val updated = if (newTotalPaid >= tx.totalAmount) {
             tx.copy(paidAmount = tx.totalAmount, changeAmount = (newTotalPaid - tx.totalAmount).coerceAtLeast(0L), status = "LUNAS")
-        } else {
-            tx.copy(paidAmount = newTotalPaid, changeAmount = 0L, status = "BELUM_LUNAS")
-        }
+        } else tx.copy(paidAmount = newTotalPaid, changeAmount = 0L, status = "BELUM_LUNAS")
         updateTransaction(updated)
     }
 
@@ -157,9 +154,7 @@ interface AppDao {
 
     @Transaction
     suspend fun deleteTransactionWithOption(txWithItems: TransactionWithItems, restoreStock: Boolean) {
-        if (restoreStock) {
-            for (item in txWithItems.items) addStockUnit(item.productId, item.qty, item.isPcs)
-        }
+        if (restoreStock) for (item in txWithItems.items) addStockUnit(item.productId, item.qty, item.isPcs)
         deleteTransaction(txWithItems.transaction)
     }
 
@@ -191,6 +186,9 @@ interface AppDao {
     @Insert
     suspend fun insertPurchaseItems(items: List<PurchaseItemEntity>)
 
+    @Insert
+    suspend fun insertPurchaseInstallments(installments: List<PurchaseInstallmentEntity>)
+
     @Query("SELECT * FROM purchases WHERE id = :purchaseId LIMIT 1")
     suspend fun getPurchaseById(purchaseId: Long): PurchaseEntity?
 
@@ -199,6 +197,9 @@ interface AppDao {
 
     @Query("DELETE FROM purchase_items WHERE purchaseId = :purchaseId")
     suspend fun deleteItemsByPurchaseId(purchaseId: Long)
+
+    @Query("DELETE FROM purchase_installments WHERE purchaseId = :purchaseId")
+    suspend fun deleteInstallmentsByPurchaseId(purchaseId: Long)
 
     @Query("SELECT DISTINCT p.* FROM purchases p INNER JOIN purchase_items pi ON p.id = pi.purchaseId WHERE pi.productId = :productId")
     suspend fun getPurchasesContainingProduct(productId: Long): List<PurchaseEntity>
@@ -216,9 +217,8 @@ interface AppDao {
             if ((isUnpaid && updateUnpaidNotas) || (!isUnpaid && updatePaidNotas)) {
                 val items = getPurchaseItemsByPurchaseId(p.id)
                 val updatedItems = items.map { item ->
-                    if (item.productId == product.id) {
-                        item.copy(productName = product.name, priceAtPurchase = product.buyPrice, subtotal = item.qty * product.buyPrice)
-                    } else item
+                    if (item.productId == product.id) item.copy(productName = product.name, priceAtPurchase = product.buyPrice, subtotal = item.qty * product.buyPrice)
+                    else item
                 }
                 deleteItemsByPurchaseId(p.id)
                 insertPurchaseItems(updatedItems.map { it.copy(id = 0L, purchaseId = p.id) })
@@ -231,15 +231,34 @@ interface AppDao {
     }
 
     @Transaction
-    suspend fun addPurchasePayment(purchaseId: Long, additionalPaid: Long) {
-        val p = getPurchaseById(purchaseId) ?: return
-        val newTotalPaid = p.paidAmount + additionalPaid
-        val updated = if (newTotalPaid >= p.totalAmount) {
-            p.copy(paidAmount = p.totalAmount, changeAmount = (newTotalPaid - p.totalAmount).coerceAtLeast(0L), status = "LUNAS")
+    suspend fun applyPurchaseProductPayment(
+        oldPurchaseId: Long,
+        updatedUnpaidPurchase: PurchaseEntity?,
+        updatedUnpaidItems: List<PurchaseItemEntity>,
+        updatedUnpaidInstallments: List<PurchaseInstallmentEntity>,
+        paidNota: PurchaseEntity?,
+        paidNotaItems: List<PurchaseItemEntity>,
+        paidNotaInstallments: List<PurchaseInstallmentEntity>
+    ): Long? {
+        val oldP = getPurchaseById(oldPurchaseId) ?: return null
+        if (updatedUnpaidPurchase == null || updatedUnpaidItems.isEmpty()) {
+            deletePurchase(oldP)
         } else {
-            p.copy(paidAmount = newTotalPaid, changeAmount = 0L, status = "BELUM_LUNAS")
+            deleteItemsByPurchaseId(oldPurchaseId)
+            insertPurchaseItems(updatedUnpaidItems.map { it.copy(id = 0L, purchaseId = oldPurchaseId) })
+            deleteInstallmentsByPurchaseId(oldPurchaseId)
+            insertPurchaseInstallments(updatedUnpaidInstallments.map { it.copy(id = 0L, purchaseId = oldPurchaseId) })
+            updatePurchase(updatedUnpaidPurchase)
         }
-        updatePurchase(updated)
+        var paidId: Long? = null
+        if (paidNota != null && paidNotaItems.isNotEmpty()) {
+            paidId = insertPurchase(paidNota)
+            insertPurchaseItems(paidNotaItems.map { it.copy(id = 0L, purchaseId = paidId) })
+            if (paidNotaInstallments.isNotEmpty()) {
+                insertPurchaseInstallments(paidNotaInstallments.map { it.copy(id = 0L, purchaseId = paidId) })
+            }
+        }
+        return paidId
     }
 
     @Transaction
@@ -269,21 +288,23 @@ interface AppDao {
 
     @Transaction
     suspend fun deletePurchaseWithOption(purchaseWithItems: PurchaseWithItems, revertStock: Boolean) {
-        if (revertStock) {
-            for (item in purchaseWithItems.items) reduceStockSafe(item.productId, item.qty)
-        }
+        if (revertStock) for (item in purchaseWithItems.items) reduceStockSafe(item.productId, item.qty)
         deletePurchase(purchaseWithItems.purchase)
     }
 
     @Transaction
     suspend fun checkoutPurchaseWithMerge(
         newPurchase: PurchaseEntity, mergedItems: List<PurchaseItemEntity>,
-        newItemsToAddStock: List<PurchaseItemEntity>, oldPurchaseIdsToDelete: List<Long>
+        newItemsToAddStock: List<PurchaseItemEntity>, oldPurchaseIdsToDelete: List<Long>,
+        carriedInstallments: List<PurchaseInstallmentEntity> = emptyList()
     ): Long {
         for (item in newItemsToAddStock) addStock(item.productId, item.qty)
         if (oldPurchaseIdsToDelete.isNotEmpty()) deletePurchasesByIds(oldPurchaseIdsToDelete)
         val pId = insertPurchase(newPurchase)
         insertPurchaseItems(mergedItems.map { it.copy(id = 0L, purchaseId = pId) })
+        if (carriedInstallments.isNotEmpty()) {
+            insertPurchaseInstallments(carriedInstallments.map { it.copy(id = 0L, purchaseId = pId) })
+        }
         return pId
     }
 
