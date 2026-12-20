@@ -44,14 +44,7 @@ data class TransactionEntity(
 
 @Entity(
     tableName = "transaction_items",
-    foreignKeys = [
-        ForeignKey(
-            entity = TransactionEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["transactionId"],
-            onDelete = ForeignKey.CASCADE
-        )
-    ],
+    foreignKeys = [ForeignKey(entity = TransactionEntity::class, parentColumns = ["id"], childColumns = ["transactionId"], onDelete = ForeignKey.CASCADE)],
     indices = [Index("transactionId")]
 )
 data class TransactionItemEntity(
@@ -95,14 +88,7 @@ data class PurchaseEntity(
 
 @Entity(
     tableName = "purchase_items",
-    foreignKeys = [
-        ForeignKey(
-            entity = PurchaseEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["purchaseId"],
-            onDelete = ForeignKey.CASCADE
-        )
-    ],
+    foreignKeys = [ForeignKey(entity = PurchaseEntity::class, parentColumns = ["id"], childColumns = ["purchaseId"], onDelete = ForeignKey.CASCADE)],
     indices = [Index("purchaseId")]
 )
 data class PurchaseItemEntity(
@@ -115,10 +101,27 @@ data class PurchaseItemEntity(
     val subtotal: Long
 )
 
+@Entity(
+    tableName = "purchase_installments",
+    foreignKeys = [ForeignKey(entity = PurchaseEntity::class, parentColumns = ["id"], childColumns = ["purchaseId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("purchaseId")]
+)
+data class PurchaseInstallmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val purchaseId: Long = 0,
+    val productId: Long,
+    val productName: String,
+    val amount: Long,
+    val dateLabel: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 data class PurchaseWithItems(
     @Embedded val purchase: PurchaseEntity,
     @Relation(parentColumn = "id", entityColumn = "purchaseId")
-    val items: List<PurchaseItemEntity>
+    val items: List<PurchaseItemEntity>,
+    @Relation(parentColumn = "id", entityColumn = "purchaseId")
+    val installments: List<PurchaseInstallmentEntity> = emptyList()
 )
 
 @Entity(tableName = "stock_adjustments")
@@ -126,7 +129,7 @@ data class StockAdjustmentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val productId: Long,
     val productName: String,
-    val type: String, // "KONSUMSI_PRIBADI", "RETUR_PEMASOK", "PENYESUAIAN_TAMBAH"
+    val type: String,
     val qtyPcs: Int,
     val pcsPerUnit: Int = 1,
     val unitName: String = "pcs",
