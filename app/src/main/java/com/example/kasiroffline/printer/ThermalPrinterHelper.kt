@@ -62,6 +62,7 @@ data class NotaDraft(
     val remainingAmount: Long,
     val paidCaption: String = "Bayar Sebagian",
     val debtCaption: String = "Sisa Tagihan",
+    val installmentNotes: List<String> = emptyList(),
     val extraNote: String = "",
     val showParaf: Boolean = true,
     val parafLabel: String = "Paraf Penerima:",
@@ -95,9 +96,7 @@ object ThermalPrinterHelper {
     }
 
     private fun displayItemName(item: TransactionItemEntity): String {
-        return if (item.isPcs && !item.productName.endsWith("(pcs)", ignoreCase = true)) {
-            "${item.productName} (pcs)"
-        } else item.productName
+        return if (item.isPcs && !item.productName.endsWith("(pcs)", ignoreCase = true)) "${item.productName} (pcs)" else item.productName
     }
 
     fun createNotaDraft(txWithItems: TransactionWithItems, settings: StoreSettings): NotaDraft {
@@ -129,6 +128,10 @@ object ThermalPrinterHelper {
             TransactionItemEntity(id = it.id, transactionId = it.purchaseId, productId = it.productId, productName = it.productName, qty = it.qty, priceAtSale = it.priceAtPurchase, subtotal = it.subtotal)
         }
         val paidCap = if (p.paymentMethod == "BAYAR_SEBAGIAN") "Bayar Sebagian" else "Uang Keluar"
+        val instLines = purchaseWithItems.installments
+            .sortedBy { it.createdAt }
+            .map { "${it.dateLabel} bayar ${it.productName}: Rp ${formatMoney(it.amount)}" }
+
         return NotaDraft(
             storeName = settings.storeName, ownerName = settings.ownerName, ownerPhone = settings.ownerPhone,
             storeAddress = settings.storeAddress, receiptTitle = "NOTA PEMBELIAN", invoiceNumber = p.invoiceNumber,
@@ -136,14 +139,13 @@ object ThermalPrinterHelper {
             paymentMethod = p.paymentMethod, paymentLabel = "$metode ($status)", items = mappedItems,
             totalAmount = p.totalAmount, isTunai = p.paymentMethod == "TUNAI", paidAmount = p.paidAmount,
             changeAmount = p.changeAmount, remainingAmount = remaining, paidCaption = paidCap,
-            debtCaption = "Sisa Utang", extraNote = "", showParaf = settings.showParaf,
-            parafLabel = settings.parafLabel, footerText = settings.footerText
+            debtCaption = "Sisa Utang", installmentNotes = instLines, extraNote = "",
+            showParaf = settings.showParaf, parafLabel = settings.parafLabel, footerText = settings.footerText
         )
     }
 
     private fun wrapTextByPixel(text: String, paint: Paint, maxWidth: Float): List<String> {
-        val clean = text.trim()
-        if (clean.isEmpty()) return emptyList()
+        val clean = text.trim(); if (clean.isEmpty()) return emptyList()
         val lines = mutableListOf<String>(); var current = ""
         for (word in clean.split(Regex("\\s+"))) {
             val candidate = if (current.isEmpty()) word else "$current $word"
@@ -203,6 +205,7 @@ object ThermalPrinterHelper {
         while (rows.size < 10) rows.add(NotaTableRow("", "", "", ""))
 
         val addrLines = if (draft.storeAddress.isNotBlank()) wrapTextByPixel("Alamat: ${draft.storeAddress}", infoPaint, usableW) else listOf("Alamat: -")
+        val instWrappedLines = draft.installmentNotes.flatMap { wrapTextByPixel(it, infoPaint, usableW) }
         val extraLines = if (draft.extraNote.isNotBlank()) wrapTextByPixel("Ket: ${draft.extraNote}", infoPaint, usableW) else emptyList()
 
         val storeRowH = if (is50) 36f else 42f; val infoRowH = if (is50) 27f else 32f
@@ -211,7 +214,8 @@ object ThermalPrinterHelper {
         var h = 14f + storeRowH + (if (draft.ownerName.isNotBlank()) infoRowH else 0f) + infoRowH +
             (addrLines.size * infoRowH) + (if (draft.receiptTitle.isNotBlank()) infoRowH else 0f) +
             10f + (infoRowH * 4) + 8f + tblHeaderH + (rows.size * tblRowH) + totalRowH + 10f +
-            (if (draft.isTunai) infoRowH else infoRowH * 2f) + (extraLines.size * infoRowH) + 10f +
+            (if (draft.isTunai) infoRowH else infoRowH * 2f) + (instWrappedLines.size * infoRowH) +
+            (extraLines.size * infoRowH) + 10f +
             (if (draft.showParaf) infoRowH + 54f + infoRowH else if (draft.footerText.isNotBlank()) infoRowH else 0f) + 16f
 
         val bitmap = Bitmap.createBitmap(bmpWidth, h.toInt().coerceAtLeast(120), Bitmap.Config.ARGB_8888)
@@ -276,6 +280,7 @@ object ThermalPrinterHelper {
             drawTextFit(canvas, remText, rightX, pBase2, usableW * 0.52f, infoBoldPaint, Paint.Align.RIGHT); y += infoRowH
         }
 
+        instWrappedLines.forEach { line -> drawTextFit(canvas, line, leftX, baselineCentered(y, infoRowH, infoPaint), usableW, infoPaint, Paint.Align.LEFT); y += infoRowH }
         extraLines.forEach { line -> drawTextFit(canvas, line, leftX, baselineCentered(y, infoRowH, infoPaint), usableW, infoPaint, Paint.Align.LEFT); y += infoRowH }
         y += 10f
 
@@ -346,6 +351,7 @@ object ThermalPrinterHelper {
                 appendLine(line); appendLine("Jumlah Rp. ${formatMoney(draft.totalAmount)}")
                 if (draft.isTunai) appendLine("Bayar: Rp ${formatMoney(draft.paidAmount)} | Kembali: Rp ${formatMoney(draft.changeAmount)}")
                 else { appendLine("${draft.paidCaption}: Rp ${formatMoney(draft.paidAmount)}"); appendLine("${draft.debtCaption}  : Rp ${formatMoney(draft.remainingAmount)}") }
+                draft.installmentNotes.forEach { appendLine(it) }
                 if (draft.extraNote.isNotBlank()) appendLine("Ket: ${draft.extraNote}"); appendLine(line)
                 if (draft.showParaf) { appendLine(draft.parafLabel); appendLine(""); appendLine("(____________)") }
                 if (draft.footerText.isNotBlank()) appendLine(draft.footerText)
