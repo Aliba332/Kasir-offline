@@ -263,6 +263,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         val oldUnpaid = if (mergeOldUnpaid && supplier != null) purchases.value.filter { it.purchase.supplierId == supplier.id && it.purchase.status == "BELUM_LUNAS" } else emptyList()
         val oldPaidTotal = oldUnpaid.sumOf { it.purchase.paidAmount.coerceAtMost(it.purchase.totalAmount) }
         val mergedItems = PosLogicHelper.buildMergedPurchaseItems(cur, oldUnpaid, mergeOldUnpaid && oldUnpaid.isNotEmpty())
+        val carriedInsts = if (mergeOldUnpaid) oldUnpaid.flatMap { it.installments }.map { it.copy(id = 0L, purchaseId = 0L) } else emptyList()
         val totalAll = mergedItems.sumOf { it.subtotal }; val remainingDue = (totalAll - oldPaidTotal).coerceAtLeast(0L)
         if (paymentMethod == PaymentMethod.TUNAI && paidToday < remainingDue) return onError("Nominal tunai kurang dari total pembelian!")
         if (paymentMethod == PaymentMethod.BAYAR_SEBAGIAN && (paidToday <= 0L || paidToday >= remainingDue)) return onError("Nominal bayar sebagian harus > Rp 0 dan < total tagihan!")
@@ -273,9 +274,31 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         val newItemsToAdd = cur.map { PurchaseItemEntity(productId = it.product.id, productName = it.product.name, qty = it.qty, priceAtPurchase = it.unitPrice, subtotal = it.subtotal) }
         viewModelScope.launch {
             try {
-                val id = dao.checkoutPurchaseWithMerge(p, mergedItems, newItemsToAdd, oldUnpaid.map { it.purchase.id }); _purchaseCart.value = emptyList()
-                onSuccess(PurchaseWithItems(p.copy(id = id), mergedItems.map { it.copy(purchaseId = id) }))
+                val id = dao.checkoutPurchaseWithMerge(p, mergedItems, newItemsToAdd, oldUnpaid.map { it.purchase.id }, carriedInsts); _purchaseCart.value = emptyList()
+                onSuccess(PurchaseWithItems(p.copy(id = id), mergedItems.map { it.copy(purchaseId = id) }, carriedInsts.map { it.copy(purchaseId = id) }))
             } catch (e: Exception) { onError(e.message ?: "Gagal menyimpan pembelian") }
+        }
+    }
+
+    fun payPurchaseProduct(
+        pw: PurchaseWithItems, itemIndex: Int, isCashMode: Boolean, payQty: Int, cicilAmount: Long,
+        onDone: (updatedUnpaid: PurchaseWithItems?, paidNota: PurchaseWithItems?, message: String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val plan = PosLogicHelper.computePurchaseProductPayment(pw, itemIndex, isCashMode, payQty, cicilAmount)
+        if (plan.error != null) return onError(plan.error)
+        viewModelScope.launch {
+            val paidId = dao.applyPurchaseProductPayment(
+                pw.purchase.id, plan.updatedUnpaidPurchase, plan.updatedUnpaidItems, plan.updatedUnpaidInstallments,
+                plan.paidNota, plan.paidNotaItems, plan.paidNotaInstallments
+            )
+            val unpaidRes = plan.updatedUnpaidPurchase?.let { up ->
+                PurchaseWithItems(up, plan.updatedUnpaidItems.map { it.copy(purchaseId = up.id) }, plan.updatedUnpaidInstallments.map { it.copy(purchaseId = up.id) })
+            }
+            val paidRes = if (plan.paidNota != null && paidId != null) {
+                PurchaseWithItems(plan.paidNota.copy(id = paidId), plan.paidNotaItems.map { it.copy(purchaseId = paidId) }, plan.paidNotaInstallments.map { it.copy(purchaseId = paidId) })
+            } else null
+            onDone(unpaidRes, paidRes, plan.message)
         }
     }
 
@@ -283,15 +306,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         PosLogicHelper.computeProductHistory(product, purchases.value, transactions.value, stockAdjustments.value)
 
     fun reconcileProductStock(product: ProductEntity, physicalMainQty: Int, physicalLoosePcs: Int, notes: String, onDone: (String) -> Unit) {
-        val per = product.pcsPerUnit.coerceAtLeast(1)
-        val sysPcs = product.stock * per + product.loosePcs
-        val physPcs = physicalMainQty.coerceAtLeast(0) * per + physicalLoosePcs.coerceAtLeast(0)
-        val diffPcs = sysPcs - physPcs
-        val hist = getProductHistorySummary(product)
-        val buyUnit = if (product.buyPrice > 0L) product.buyPrice else product.price
+        val per = product.pcsPerUnit.coerceAtLeast(1); val sysPcs = product.stock * per + product.loosePcs
+        val physPcs = physicalMainQty.coerceAtLeast(0) * per + physicalLoosePcs.coerceAtLeast(0); val diffPcs = sysPcs - physPcs
+        val hist = getProductHistorySummary(product); val buyUnit = if (product.buyPrice > 0L) product.buyPrice else product.price
         val adj = if (diffPcs != 0) StockAdjustmentEntity(
-            productId = product.id, productName = product.name,
-            type = if (diffPcs > 0) "KONSUMSI_PRIBADI" else "PENYESUAIAN_TAMBAH",
+            productId = product.id, productName = product.name, type = if (diffPcs > 0) "KONSUMSI_PRIBADI" else "PENYESUAIAN_TAMBAH",
             qtyPcs = kotlin.math.abs(diffPcs), pcsPerUnit = per, unitName = product.unit,
             estimatedValue = ((buyUnit.toDouble() / per) * kotlin.math.abs(diffPcs)).roundToLong(),
             physicalStockAfterPcs = physPcs, soldHistoryPcs = hist.totalSoldPcs,
@@ -306,16 +325,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun returnPurchaseItem(pw: PurchaseWithItems, itemIndex: Int, returnQty: Int, notes: String, onDone: (String) -> Unit) {
         val item = pw.items.getOrNull(itemIndex) ?: return
         if (returnQty <= 0 || returnQty > item.qty) return onDone("Jumlah retur harus antara 1..${item.qty}")
-        val prod = products.value.find { it.id == item.productId }
-        val per = prod?.pcsPerUnit?.coerceAtLeast(1) ?: 1; val unitName = prod?.unit ?: "satuan"
+        val prod = products.value.find { it.id == item.productId }; val per = prod?.pcsPerUnit?.coerceAtLeast(1) ?: 1; val unitName = prod?.unit ?: "satuan"
         val updatedItems = pw.items.mapIndexedNotNull { idx, it ->
             if (idx != itemIndex) it else if (it.qty - returnQty > 0) it.copy(qty = it.qty - returnQty, subtotal = (it.qty - returnQty) * it.priceAtPurchase) else null
         }
-        val log = StockAdjustmentEntity(
-            productId = item.productId, productName = item.productName, type = "RETUR_PEMASOK",
-            qtyPcs = returnQty * per, pcsPerUnit = per, unitName = unitName, estimatedValue = returnQty * item.priceAtPurchase,
-            notes = notes.ifBlank { "Retur ${pw.purchase.invoiceNumber} (${pw.purchase.supplierName})" }
-        )
+        val log = StockAdjustmentEntity(productId = item.productId, productName = item.productName, type = "RETUR_PEMASOK", qtyPcs = returnQty * per, pcsPerUnit = per, unitName = unitName, estimatedValue = returnQty * item.priceAtPurchase, notes = notes.ifBlank { "Retur ${pw.purchase.invoiceNumber} (${pw.purchase.supplierName})" })
         viewModelScope.launch { dao.returnPurchaseItem(pw.purchase.id, updatedItems, item.productId, returnQty, false, log); onDone("Berhasil retur $returnQty $unitName ke pemasok & stok dikurangi!") }
     }
 
@@ -332,24 +346,17 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteStockAdjustment(adj: StockAdjustmentEntity) { viewModelScope.launch { dao.deleteStockAdjustment(adj) } }
     fun deleteTransaction(txWithItems: TransactionWithItems, restoreStock: Boolean) { viewModelScope.launch { dao.deleteTransactionWithOption(txWithItems, restoreStock) } }
-    fun payPurchaseInstallment(purchaseId: Long, additionalPaid: Long) { if (additionalPaid > 0L) viewModelScope.launch { dao.addPurchasePayment(purchaseId, additionalPaid) } }
     fun deletePurchase(purchaseWithItems: PurchaseWithItems, revertStock: Boolean) { viewModelScope.launch { dao.deletePurchaseWithOption(purchaseWithItems, revertStock) } }
 
-    fun saveProductAndMaybeBuy(
-        id: Long?, name: String, buyPrice: Long, sellPrice: Long, stock: Int, unit: String,
-        pcsPerUnit: Int, loosePcs: Int, recordAsPurchase: Boolean,
-        syncUnpaidNotas: Boolean = true, syncPaidNotas: Boolean = false,
-        onReadyForPurchaseCheckout: () -> Unit
-    ) {
+    fun saveProductAndMaybeBuy(id: Long?, name: String, buyPrice: Long, sellPrice: Long, stock: Int, unit: String, pcsPerUnit: Int, loosePcs: Int, recordAsPurchase: Boolean, syncUnpaidNotas: Boolean = true, syncPaidNotas: Boolean = false, onReadyForPurchaseCheckout: () -> Unit) {
         viewModelScope.launch {
             val cleanName = name.trim(); val cleanUnit = unit.ifBlank { "pcs" }.trim(); val finalSell = if (sellPrice > 0L) sellPrice else buyPrice
             val per = pcsPerUnit.coerceAtLeast(1); val totalPcs = stock.coerceAtLeast(0) * per + loosePcs.coerceAtLeast(0)
             val prod = ProductEntity(id ?: 0L, cleanName, finalSell, totalPcs / per, cleanUnit, buyPrice, per, totalPcs % per)
-            if (id != null) {
-                dao.updateBuyPriceAndSyncPurchases(prod, syncUnpaidNotas, syncPaidNotas)
-            } else if (recordAsPurchase && stock > 0) {
-                val newProd = prod.copy(stock = 0)
-                val newId = dao.upsertProduct(newProd); setPurchaseCartQuantity(newProd.copy(id = newId), stock); onReadyForPurchaseCheckout()
+            if (id != null) dao.updateBuyPriceAndSyncPurchases(prod, syncUnpaidNotas, syncPaidNotas)
+            else if (recordAsPurchase && stock > 0) {
+                val newProd = prod.copy(stock = 0); val newId = dao.upsertProduct(newProd)
+                setPurchaseCartQuantity(newProd.copy(id = newId), stock); onReadyForPurchaseCheckout()
             } else dao.upsertProduct(prod)
         }
     }
